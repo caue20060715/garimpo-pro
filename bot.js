@@ -1,4 +1,4 @@
-// bot.js — Coletor 24/7 Revisado (Gatry + Tecnoblog RSS + Canaltech + Promobit -> Afiliado ML -> Supabase)
+// bot.js — Coletor 24/7 Revisado (Promobit + Gatry + Tecnoblog RSS + Canaltech -> Afiliado ML -> Supabase)
 let playwrightLib;
 try {
   playwrightLib = require('playwright');
@@ -70,25 +70,26 @@ function inferCategory(title) {
   return 'Ofertas';
 }
 
-// Limpa tags de afiliados de terceiros e injeta exclusivamente suas credenciais do Mercado Livre
+// Extrai o link limpo do Mercado Livre e aplica exclusivamente suas tags de afiliado
 function normalizeAndTagMlUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl.trim());
     const host = parsed.hostname.toLowerCase();
 
-    if (!host.includes('mercadolivre.com') && !host.includes('mercadolibre.com')) {
-      return null;
-    }
-
-    for (const key of ['url', 'redirect', 'target', 'u']) {
+    // Verifica se há URL de destino do Mercado Livre embutida em parâmetros
+    for (const key of ['url', 'redirect', 'target', 'u', 'dest', 'link']) {
       const embedded = parsed.searchParams.get(key);
-      if (embedded && embedded.includes('mercadolivre.com')) {
+      if (embedded && /mercadoli(?:vre|bre)\.com/i.test(decodeURIComponent(embedded))) {
         return normalizeAndTagMlUrl(decodeURIComponent(embedded));
       }
     }
 
+    if (!host.includes('mercadolivre.com') && !host.includes('mercadolibre.com')) {
+      return null;
+    }
+
     if (parsed.pathname.includes('/sec/') || parsed.pathname.includes('/social/')) {
-      const idMatch = rawUrl.match(/MLB-?(\d{7,14})/i);
+      const idMatch = decodeURIComponent(rawUrl).match(/MLB-?(\d{7,14})/i);
       if (!idMatch) return null;
       const direct = new URL(`https://produto.mercadolivre.com.br/MLB-${idMatch[1]}`);
       if (ML_MATT_WORD) direct.searchParams.set('matt_word', ML_MATT_WORD);
@@ -117,15 +118,11 @@ function extractExternalId(cleanMlUrl, title) {
   return `ML_ITEM_${slug}`;
 }
 
-// Segue redirecionamentos HTTP pelos cabeçalhos Location antes de qualquer bloqueio de página
 async function followHttpRedirects(startUrl) {
   let current = startUrl;
   for (let hop = 0; hop < 8; hop++) {
-    const alreadyDirect =
-      current.includes('mercadolivre.com.br') &&
-      !current.includes('/sec/') &&
-      !current.includes('/social/');
-    if (alreadyDirect) return current;
+    const directCheck = normalizeAndTagMlUrl(current);
+    if (directCheck) return current;
 
     try {
       const res = await fetch(current, {
@@ -145,13 +142,21 @@ async function followHttpRedirects(startUrl) {
       }
 
       const html = await res.text();
-      const directMatch =
+      const mlbMatch =
         html.match(/https:\/\/(?:www\.|produto\.)?mercadolivre\.com\.br\/[^"'\s<>\\]+MLB-?\d+[^"'\s<>\\]*/i) ||
-        html.match(/https:\/\/mercadolivre\.com\/sec\/[A-Za-z0-9]+/i) ||
-        html.match(/https:\/\/(?:www\.)?mercadolivre\.com\.br\/[^"'\s<>\\]+/i);
+        html.match(/MLB-?(\d{8,14})/i);
 
-      if (directMatch && directMatch[0] !== current) {
-        current = directMatch[0];
+      if (mlbMatch) {
+        if (mlbMatch[0].startsWith('http')) {
+          current = mlbMatch[0];
+          continue;
+        }
+        return `https://produto.mercadolivre.com.br/MLB-${mlbMatch[1]}`;
+      }
+
+      const secMatch = html.match(/https:\/\/mercadolivre\.com\/sec\/[A-Za-z0-9]+/i);
+      if (secMatch && secMatch[0] !== current) {
+        current = secMatch[0];
         continue;
       }
     } catch {
@@ -176,30 +181,31 @@ async function resolveDealToMlAffiliate(context, dealPageUrl, directOutboundUrl)
 
     tab.on('request', (req) => {
       const u = req.url();
-      if (!capturedMlUrl && (u.includes('mercadolivre.com') || u.includes('mercadolibre.com'))) {
+      if (!capturedMlUrl && /mercadoli(?:vre|bre)\.com/i.test(u)) {
         capturedMlUrl = u;
       }
     });
 
     try {
       await tab.goto(dealPageUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await tab.waitForTimeout(1500);
+      await tab.waitForTimeout(2000);
 
-      const outHref = await tab.evaluate(() => {
-        const a = document.querySelector(
-          'a[href*="/ir/"], a[href*="/out/"], a[href*="mercadolivre.com"], a[href*="mercadolibre.com"]'
-        );
-        return a ? a.href : null;
+      const candidates = await tab.evaluate(() => {
+        const anchors = Array.from(document.querySelectorAll('a[href]'));
+        return anchors
+          .map((a) => a.href)
+          .filter((h) => /\/ir\/|\/out\/|\/go\/|mercadoli(?:vre|bre)\.com/i.test(h));
       });
 
-      for (const candidate of [outHref, capturedMlUrl]) {
-        if (!candidate) continue;
+      if (capturedMlUrl) candidates.push(capturedMlUrl);
+
+      for (const candidate of candidates) {
         const stepUrl = await followHttpRedirects(candidate);
         const taggedStep = normalizeAndTagMlUrl(stepUrl);
         if (taggedStep) return taggedStep;
       }
     } catch {
-      // Ignora falha pontual de um card
+      // Ignora falha pontual de um item
     } finally {
       await tab.close();
     }
@@ -209,132 +215,102 @@ async function resolveDealToMlAffiliate(context, dealPageUrl, directOutboundUrl)
 }
 
 // ============================================================================
-// FONTE 1: GATRY (Busca direta por Mercado Livre + Feed Principal)
+// FONTE 1: PROMOBIT MERCADO LIVRE (Links /ofertas/ no plural)
 // ============================================================================
-async function scrapeGatry(context) {
-  const urlsToScan = ['https://gatry.com/?q=mercado+livre', 'https://gatry.com'];
-  const rawCards = [];
-  const seenTitles = new Set();
-
-  for (const targetUrl of urlsToScan) {
-    const page = await context.newPage();
-    try {
-      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
-      await page.waitForTimeout(2500);
-
-      for (let s = 0; s < 3; s++) {
-        await page.evaluate(() => window.scrollBy(0, 1400));
-        await page.waitForTimeout(900);
-      }
-
-      const extracted = await page.evaluate(() => {
-        const promoLinks = Array.from(document.querySelectorAll('a[href*="/promocao/"]'));
-        const visitedContainers = new Set();
-        const items = [];
-
-        for (const link of promoLinks) {
-          let box = link.parentElement;
-          let card = null;
-          for (let i = 0; i < 6 && box; i++) {
-            const txt = (box.innerText || '').replace(/\s*,\s*/g, ',');
-            if (/R\$\s*[\d.]+,\d{2}/.test(txt) && txt.length >= 20 && txt.length <= 1300) {
-              card = box;
-              break;
-            }
-            box = box.parentElement;
-          }
-          if (!card || visitedContainers.has(card)) continue;
-          visitedContainers.add(card);
-
-          const fullHtml = (card.innerHTML || '') + ' ' + (card.innerText || '');
-          const isMl = /mercado\s*livre|mercadolivre\.com|mercadolibre\.com/i.test(fullHtml);
-
-          const titleEl = card.querySelector('h3, h2, h4, a[href*="/promocao/detalhe/"]');
-          const itemTitle = (titleEl ? titleEl.innerText : '').replace(/\s+/g, ' ').trim();
-
-          const detailLink = card.querySelector('a[href*="/promocao/detalhe/"]');
-          const outLink = card.querySelector(
-            'a[href*="/promocao/ir/"], a[href*="mercadolivre.com"], a[href*="mercadolibre.com"]'
-          );
-          const imgs = Array.from(card.querySelectorAll('img'));
-          const productImg = imgs.find((im) => {
-            const s = im.getAttribute('data-src') || im.src || '';
-            return s.startsWith('http') && !/logo|icon|avatar|mercadolivre/i.test(s);
-          });
-
-          items.push({
-            isMl,
-            title: itemTitle,
-            rawText: card.innerText || '',
-            href: detailLink ? detailLink.href : null,
-            outbound: outLink ? outLink.href : null,
-            image: productImg ? productImg.getAttribute('data-src') || productImg.src : null
-          });
-        }
-        return items;
-      });
-
-      const mlOnly = extracted.filter((x) => x.isMl && x.title);
-      console.log(`[Gatry] ${targetUrl} -> ${extracted.length} cards totais | ${mlOnly.length} do Mercado Livre.`);
-
-      for (const item of mlOnly) {
-        const prices = parseBrlPrices(item.rawText);
-        if (prices.length === 0) continue;
-        const price = Math.min(...prices);
-        const maxPrice = Math.max(...prices);
-        const oldPrice = maxPrice > price ? maxPrice : 0;
-
-        if (!seenTitles.has(item.title)) {
-          seenTitles.add(item.title);
-          rawCards.push({ ...item, price, oldPrice });
-        }
-      }
-    } catch (err) {
-      console.error(`[Gatry] Erro em ${targetUrl}: ${err.message}`);
-    } finally {
-      await page.close();
-    }
-  }
-
+async function scrapePromobit(context) {
+  const page = await context.newPage();
   const results = [];
-  for (const item of rawCards.slice(0, 20)) {
-    const affiliateUrl = await resolveDealToMlAffiliate(context, item.href, item.outbound);
-    if (!affiliateUrl) continue;
 
-    const discountPct =
-      item.oldPrice > item.price ? Math.round(((item.oldPrice - item.price) / item.oldPrice) * 100) : 0;
-
-    results.push({
-      external_id: extractExternalId(affiliateUrl, item.title),
-      title: item.title,
-      store: 'ml',
-      category: inferCategory(item.title),
-      old_price: item.oldPrice,
-      price: item.price,
-      coupon: null,
-      temp: discountPct > 0 ? Math.min(160, discountPct * 2) : 50,
-      image: item.image || FALLBACK_IMAGE,
-      url: affiliateUrl,
-      description:
-        discountPct > 0
-          ? `Oferta verificada com ${discountPct}% de desconto no Mercado Livre.`
-          : 'Oferta verificada automaticamente no Mercado Livre.'
+  try {
+    await page.goto('https://www.promobit.com.br/lojas/mercado-livre/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 25000
     });
-    await sleep(150);
+    await page.waitForTimeout(3000);
+    await page.evaluate(() => window.scrollBy(0, 1200));
+    await page.waitForTimeout(1000);
+
+    const cards = await page.evaluate(() => {
+      const anchors = Array.from(document.querySelectorAll('a[href*="/ofertas/"]'));
+      const seen = new Set();
+      const list = [];
+
+      for (const a of anchors) {
+        if (seen.has(a.href) || a.href.endsWith('/ofertas/')) continue;
+        let box = a.parentElement;
+        let card = null;
+        for (let i = 0; i < 6 && box; i++) {
+          const txt = (box.innerText || '').replace(/\s*,\s*/g, ',');
+          if (/R\$\s*[\d.]+,\d{2}/.test(txt) && txt.length >= 15 && txt.length <= 900) {
+            card = box;
+            break;
+          }
+          box = box.parentElement;
+        }
+        if (!card) continue;
+
+        seen.add(a.href);
+        const titleEl = card.querySelector('h2, h3, [class*="title"]');
+        const title = (titleEl ? titleEl.innerText : a.innerText || '').replace(/\s+/g, ' ').trim();
+        const img = card.querySelector('img[src^="http"]');
+
+        if (title && title.length >= 6) {
+          list.push({
+            title,
+            href: a.href,
+            rawText: card.innerText || '',
+            image: img ? img.src : null
+          });
+        }
+      }
+      return list;
+    });
+
+    console.log(`[Promobit ML] ${cards.length} cards encontrados.`);
+
+    for (const item of cards.slice(0, 15)) {
+      const prices = parseBrlPrices(item.rawText);
+      if (prices.length === 0) continue;
+      const price = Math.min(...prices);
+      const maxPrice = Math.max(...prices);
+      const oldPrice = maxPrice > price ? maxPrice : 0;
+
+      const affiliateUrl = await resolveDealToMlAffiliate(context, item.href, null);
+      if (!affiliateUrl) continue;
+
+      results.push({
+        external_id: extractExternalId(affiliateUrl, item.title),
+        title: item.title,
+        store: 'ml',
+        category: inferCategory(item.title),
+        old_price: oldPrice,
+        price,
+        coupon: null,
+        temp: 50,
+        image: item.image || FALLBACK_IMAGE,
+        url: affiliateUrl,
+        description: 'Oferta verificada automaticamente no Mercado Livre.'
+      });
+      await sleep(150);
+    }
+  } catch (err) {
+    console.error(`[Promobit ML] Erro: ${err.message}`);
+  } finally {
+    await page.close();
   }
 
-  console.log(`[Gatry] ${results.length} ofertas convertidas com seu link de afiliado.`);
+  console.log(`[Promobit ML] ${results.length} ofertas convertidas com seu link de afiliado.`);
   return results;
 }
 
 // ============================================================================
-// FONTE 2: TECNOBLOG ACHADOS (Feed RSS XML puro)
+// FONTE 2: TECNOBLOG FEED PRINCIPAL (Filtra posts [Achados] do Mercado Livre)
 // ============================================================================
-async function scrapeTecnoblogAchados(context) {
+async function scrapeTecnoblogFeed(context) {
   const results = [];
 
   try {
-    const res = await fetch('https://tecnoblog.net/achados/feed/', {
+    const res = await fetch('https://tecnoblog.net/feed/', {
       signal: AbortSignal.timeout(15000),
       headers: {
         'User-Agent': DESKTOP_UA,
@@ -366,16 +342,13 @@ async function scrapeTecnoblogAchados(context) {
       if (prices.length === 0) continue;
       const price = Math.min(...prices);
 
-      const imgMatch =
-        content.match(/<img[^>]+src="(https?:\/\/[^"]+)"/i) ||
-        block.match(/url="(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp))"/i);
-
+      const imgMatch = content.match(/<img[^>]+src="(https?:\/\/[^"]+)"/i);
       const mlDirectMatch = content.match(
         /https:\/\/(?:www\.|produto\.)?mercadoli(?:vre|bre)\.com(?:\.br)?\/[^"'\s<>]+/i
       );
 
       mlPosts.push({
-        title,
+        title: title.replace(/^\[Achados\]\s*/i, '').trim(),
         postUrl: link,
         outbound: mlDirectMatch ? mlDirectMatch[0] : null,
         price,
@@ -413,7 +386,7 @@ async function scrapeTecnoblogAchados(context) {
 }
 
 // ============================================================================
-// FONTE 3: CANALTECH OFERTAS (Vitrine editorial)
+// FONTE 3: CANALTECH OFERTAS
 // ============================================================================
 async function scrapeCanaltechOfertas(context) {
   const page = await context.newPage();
@@ -425,7 +398,6 @@ async function scrapeCanaltechOfertas(context) {
       timeout: 25000
     });
     await page.waitForTimeout(2500);
-    const pageTitle = await page.title();
 
     const cards = await page.evaluate(() => {
       const allLinks = Array.from(document.querySelectorAll('a[href]'));
@@ -468,7 +440,7 @@ async function scrapeCanaltechOfertas(context) {
       return list;
     });
 
-    console.log(`[Canaltech Ofertas] Título: "${pageTitle}" | ${cards.length} ofertas ML encontradas.`);
+    console.log(`[Canaltech Ofertas] ${cards.length} ofertas ML encontradas.`);
 
     for (const item of cards.slice(0, 12)) {
       const prices = parseBrlPrices(item.rawText);
@@ -504,71 +476,58 @@ async function scrapeCanaltechOfertas(context) {
 }
 
 // ============================================================================
-// FONTE 4: PROMOBIT MERCADO LIVRE (Com normalização de preços quebrados)
+// FONTE 4: GATRY (Varredura genérica de containers com preço R$)
 // ============================================================================
-async function scrapePromobit(context) {
+async function scrapeGatry(context) {
   const page = await context.newPage();
   const results = [];
 
   try {
-    await page.goto('https://www.promobit.com.br/lojas/mercado-livre/', {
-      waitUntil: 'domcontentloaded',
-      timeout: 25000
-    });
-    await page.waitForTimeout(2500);
-    const pageTitle = await page.title();
+    await page.goto('https://gatry.com', { waitUntil: 'networkidle', timeout: 25000 });
+    await page.waitForTimeout(2000);
 
-    if (/um momento|just a moment|attention required/i.test(pageTitle)) {
-      console.log(`[Promobit ML] Bloqueado por desafio (${pageTitle}), seguindo...`);
-      return [];
-    }
+    const rawCards = await page.evaluate(() => {
+      const candidates = Array.from(document.querySelectorAll('article, section, div'));
+      const seenTitles = new Set();
+      const items = [];
 
-    const cards = await page.evaluate(() => {
-      const anchors = Array.from(document.querySelectorAll('a[href*="/oferta/"]'));
-      const seen = new Set();
-      const list = [];
+      for (const el of candidates) {
+        const txt = (el.innerText || '').replace(/\s*,\s*/g, ',');
+        if (txt.length < 25 || txt.length > 700) continue;
+        if (!/R\$\s*[\d.]+,\d{2}/.test(txt)) continue;
 
-      for (const a of anchors) {
-        if (seen.has(a.href)) continue;
-        let box = a.parentElement;
-        let card = null;
-        for (let i = 0; i < 6 && box; i++) {
-          const txt = (box.innerText || '').replace(/\s*,\s*/g, ',');
-          if (/R\$\s*[\d.]+,\d{2}/.test(txt) && txt.length <= 850) {
-            card = box;
-            break;
-          }
-          box = box.parentElement;
-        }
-        if (!card) continue;
+        const html = el.innerHTML || '';
+        if (!/mercado\s*livre|mercadolivre\.com|mercadolibre\.com/i.test(html + ' ' + txt)) continue;
 
-        seen.add(a.href);
-        const titleEl = card.querySelector('h2, h3, [class*="title"]');
-        const title = (titleEl ? titleEl.innerText : a.innerText || '').replace(/\s+/g, ' ').trim();
-        const img = card.querySelector('img[src^="http"]');
+        const heading = el.querySelector('h1, h2, h3, h4');
+        const title = (heading ? heading.innerText : '').replace(/\s+/g, ' ').trim();
+        if (!title || title.length < 8 || seenTitles.has(title)) continue;
+        seenTitles.add(title);
 
-        if (title && title.length >= 6) {
-          list.push({
-            title,
-            href: a.href,
-            rawText: card.innerText || '',
-            image: img ? img.src : null
-          });
-        }
+        const links = Array.from(el.querySelectorAll('a[href]')).map((a) => a.href);
+        const outLink = links.find((h) => /\/ir\/|mercadoli(?:vre|bre)\.com/i.test(h)) || null;
+        const detailLink = links.find((h) => h.includes('gatry.com/')) || null;
+        const img = el.querySelector('img[src^="http"]:not([alt*="Mercado"])');
+
+        items.push({
+          title,
+          rawText: txt,
+          href: detailLink,
+          outbound: outLink,
+          image: img ? img.src : null
+        });
       }
-      return list;
+      return items;
     });
 
-    console.log(`[Promobit ML] Título: "${pageTitle}" | ${cards.length} cards encontrados.`);
+    console.log(`[Gatry] ${rawCards.length} ofertas ML detectadas.`);
 
-    for (const item of cards.slice(0, 12)) {
+    for (const item of rawCards.slice(0, 15)) {
       const prices = parseBrlPrices(item.rawText);
       if (prices.length === 0) continue;
       const price = Math.min(...prices);
-      const maxPrice = Math.max(...prices);
-      const oldPrice = maxPrice > price ? maxPrice : 0;
 
-      const affiliateUrl = await resolveDealToMlAffiliate(context, item.href, null);
+      const affiliateUrl = await resolveDealToMlAffiliate(context, item.href, item.outbound);
       if (!affiliateUrl) continue;
 
       results.push({
@@ -576,7 +535,7 @@ async function scrapePromobit(context) {
         title: item.title,
         store: 'ml',
         category: inferCategory(item.title),
-        old_price: oldPrice,
+        old_price: 0,
         price,
         coupon: null,
         temp: 50,
@@ -587,17 +546,17 @@ async function scrapePromobit(context) {
       await sleep(150);
     }
   } catch (err) {
-    console.error(`[Promobit ML] Erro: ${err.message}`);
+    console.error(`[Gatry] Erro: ${err.message}`);
   } finally {
     await page.close();
   }
 
-  console.log(`[Promobit ML] ${results.length} ofertas convertidas com seu link de afiliado.`);
+  console.log(`[Gatry] ${results.length} ofertas convertidas com seu link de afiliado.`);
   return results;
 }
 
 // ============================================================================
-// SINCRONIZAÇÃO SEGURA COM SUPABASE (Sem depender de índice UNIQUE externo)
+// SINCRONIZAÇÃO COM SUPABASE
 // ============================================================================
 async function syncSupabase(offers) {
   const cutoffDate = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
@@ -612,7 +571,6 @@ async function syncSupabase(offers) {
 
   if (offers.length === 0) return 0;
 
-  // Consulta external_ids já existentes para inserir somente ofertas inéditas
   const existingRes = await fetch(
     `${SUPABASE_URL}/rest/v1/offers?select=external_id&limit=1000`,
     {
@@ -680,12 +638,12 @@ async function run() {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
     });
 
-    const gatryDeals = await scrapeGatry(context);
-    const tecnoblogDeals = await scrapeTecnoblogAchados(context);
-    const canaltechDeals = await scrapeCanaltechOfertas(context);
     const promobitDeals = await scrapePromobit(context);
+    const tecnoblogDeals = await scrapeTecnoblogFeed(context);
+    const canaltechDeals = await scrapeCanaltechOfertas(context);
+    const gatryDeals = await scrapeGatry(context);
 
-    allCollected.push(...gatryDeals, ...tecnoblogDeals, ...canaltechDeals, ...promobitDeals);
+    allCollected.push(...promobitDeals, ...tecnoblogDeals, ...canaltechDeals, ...gatryDeals);
   } finally {
     await browser.close();
   }
