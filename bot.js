@@ -69,7 +69,6 @@ function sanitizeProductImage(imgUrl) {
   return imgUrl.replace(/^http:\/\//i, 'https://');
 }
 
-// Extrai preços à vista ignorando parcelas (ex: "10x de R$ 113,34") e assinaturas
 function extractCashPrices(rawText) {
   const cleaned = (rawText || '')
     .replace(/\s*,\s*/g, ',')
@@ -115,7 +114,6 @@ function inferCategory(title) {
   return 'Ofertas';
 }
 
-// Garante que o link aponte EXCLUSIVAMENTE para um produto específico do Mercado Livre (com MLB ID)
 function normalizeSpecificProductUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -132,7 +130,6 @@ function normalizeSpecificProductUrl(rawUrl) {
       return null;
     }
 
-    // Rejeita páginas de busca, categorias, vitrines genéricas e links curtos não resolvidos
     if (
       host.startsWith('lista.') ||
       parsed.pathname === '/' ||
@@ -246,7 +243,6 @@ async function resolveToSpecificProductUrl(context, candidateUrls) {
       break;
     }
 
-    // Fallback via navegador real para seguir redirecionamentos JavaScript
     if (/meli\.la|tbnet\.me|mercadolivre\.com\/sec|\/ir\/|\/out\/|tecnoblog\.net|canaltech\.com/i.test(startUrl)) {
       const tab = await context.newPage();
       let foundInBrowser = null;
@@ -300,7 +296,6 @@ async function resolveToSpecificProductUrl(context, candidateUrls) {
   return null;
 }
 
-// Busca foto oficial do produto direto no Mercado Livre quando a fonte não trouxer imagem válida
 async function enrichFromMlProductPage(productUrl, currentImage) {
   if (currentImage && currentImage !== FALLBACK_IMAGE && /mlstatic\.com/i.test(currentImage)) {
     return currentImage;
@@ -326,4 +321,395 @@ async function enrichFromMlProductPage(productUrl, currentImage) {
   return currentImage || FALLBACK_IMAGE;
 }
 
-// =================================
+async function scrapeMercadoLivreOfertas(context) {
+  const page = await context.newPage();
+  const results = [];
+
+  try {
+    await page.goto('https://www.mercadolivre.com.br/ofertas', {
+      waitUntil: 'domcontentloaded',
+      timeout: 25000
+    });
+    await page.waitForTimeout(3000);
+
+    for (let s = 0; s < 3; s++) {
+      await page.evaluate(() => window.scrollBy(0, 1200));
+      await page.waitForTimeout(900);
+    }
+
+    const cards = await page.evaluate(() => {
+      const anchors = Array.from(document.querySelectorAll('a[href]'));
+      const seen = new Set();
+      const items = [];
+
+      for (const a of anchors) {
+        const href = a.href || '';
+        if (!/\/p\/MLB\d+|produto\.mercadolivre\.com\.br\/MLB-?\d+/i.test(href)) continue;
+
+        const cleanKey = href.split('?')[0].split('#')[0];
+        if (seen.has(cleanKey)) continue;
+
+        let box = a.parentElement;
+        let card = null;
+        for (let i = 0; i < 6 && box; i++) {
+          const txt = box.innerText || '';
+          if (/R\$/.test(txt) && txt.length >= 20 && txt.length <= 750) {
+            card = box;
+            break;
+          }
+          box = box.parentElement;
+        }
+        if (!card) continue;
+
+        const titleEl = card.querySelector('h2, h3, [class*="title"], a[title]');
+        const title = (
+          (titleEl && (titleEl.getAttribute('title') || titleEl.innerText)) ||
+          a.getAttribute('title') ||
+          a.innerText ||
+          ''
+        )
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (!title || title.length < 12) continue;
+
+        const img = card.querySelector('img[src*="mlstatic.com"], img[data-src*="mlstatic.com"]');
+        const imgSrc = img ? img.getAttribute('data-src') || img.src : null;
+
+        seen.add(cleanKey);
+        items.push({
+          title,
+          href: cleanKey,
+          rawText: card.innerText || '',
+          image: imgSrc
+        });
+      }
+      return items;
+    });
+
+    console.log(`[Mercado Livre Ofertas] ${cards.length} produtos específicos detectados.`);
+
+    for (const item of cards.slice(0, 20)) {
+      if (!isValidProductTitle(item.title)) continue;
+      const affiliateUrl = normalizeSpecificProductUrl(item.href);
+      if (!affiliateUrl) continue;
+
+      const { price, oldPrice } = extractCashPrices(item.rawText);
+      if (!price || price <= 0) continue;
+
+      const discountPct =
+        oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
+
+      results.push({
+        external_id: extractExternalId(affiliateUrl),
+        title: item.title,
+        store: 'ml',
+        category: inferCategory(item.title),
+        old_price: oldPrice,
+        price,
+        coupon: null,
+        temp: discountPct > 0 ? Math.min(160, discountPct * 2) : 60,
+        image: sanitizeProductImage(item.image),
+        url: affiliateUrl,
+        description:
+          discountPct > 0
+            ? `Oferta oficial com ${discountPct}% de desconto no Mercado Livre.`
+            : 'Oferta oficial em destaque no Mercado Livre.'
+      });
+    }
+  } catch (err) {
+    console.error(`[Mercado Livre Ofertas] Erro: ${err.message}`);
+  } finally {
+    await page.close();
+  }
+
+  console.log(`[Mercado Livre Ofertas] ${results.length} produtos específicos prontos.`);
+  return results;
+}
+
+async function scrapeTecnoblogFeed(context) {
+  const results = [];
+
+  try {
+    const res = await fetch('https://tecnoblog.net/feed/', {
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        Accept: 'application/rss+xml, application/xml, text/xml'
+      }
+    });
+
+    if (!res.ok) {
+      console.log(`[Tecnoblog RSS] HTTP ${res.status}`);
+      return [];
+    }
+
+    const xml = await res.text();
+    const items = xml.split('<item>').slice(1);
+    const mlPosts = [];
+
+    for (const block of items) {
+      const rawTitle = (block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
+      const title = decodeHtml(rawTitle).replace(/^\[Achados\]\s*/i, '').trim();
+      const link = decodeHtml((block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || '');
+      const content =
+        (block.match(/<content:encoded>([\s\S]*?)<\/content:encoded>/i) || [])[1] ||
+        (block.match(/<description>([\s\S]*?)<\/description>/i) || [])[1] ||
+        '';
+
+      if (!isValidProductTitle(title)) continue;
+
+      const hasMlInTitle = /mercado\s*livre/i.test(title);
+      const mlLinks = Array.from(
+        content.matchAll(
+          /https:\/\/(?:(?:www\.|produto\.)?mercadoli(?:vre|bre)\.com(?:\.br)?|meli\.la|tbnet\.me)\/[^"'\s<>]+/gi
+        )
+      ).map((m) => m[0]);
+
+      if (!hasMlInTitle && mlLinks.length === 0) continue;
+
+      const { price, oldPrice } = extractCashPrices(title + ' ' + decodeHtml(content));
+      if (!price || price <= 0) continue;
+
+      const imgMatch = content.match(/<img[^>]+src="(https?:\/\/[^"]+)"/i);
+
+      mlPosts.push({
+        title,
+        postUrl: link,
+        outboundLinks: mlLinks,
+        price,
+        oldPrice,
+        image: sanitizeProductImage(imgMatch ? imgMatch[1] : null)
+      });
+    }
+
+    console.log(`[Tecnoblog RSS] ${items.length} posts lidos | ${mlPosts.length} exclusivos do Mercado Livre.`);
+
+    for (const post of mlPosts.slice(0, 15)) {
+      const affiliateUrl = await resolveToSpecificProductUrl(context, [
+        ...post.outboundLinks,
+        post.postUrl
+      ]);
+      if (!affiliateUrl) continue;
+
+      const finalImage = await enrichFromMlProductPage(affiliateUrl, post.image);
+
+      results.push({
+        external_id: extractExternalId(affiliateUrl),
+        title: post.title,
+        store: 'ml',
+        category: inferCategory(post.title),
+        old_price: post.oldPrice,
+        price: post.price,
+        coupon: null,
+        temp: 55,
+        image: finalImage,
+        url: affiliateUrl,
+        description: 'Oferta curada e verificada no Mercado Livre.'
+      });
+      await sleep(150);
+    }
+  } catch (err) {
+    console.error(`[Tecnoblog RSS] Erro: ${err.message}`);
+  }
+
+  console.log(`[Tecnoblog RSS] ${results.length} produtos específicos convertidos.`);
+  return results;
+}
+
+async function scrapeCanaltechOfertas(context) {
+  const page = await context.newPage();
+  const results = [];
+
+  try {
+    await page.goto('https://ofertas.canaltech.com.br/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 25000
+    });
+    await page.waitForTimeout(2500);
+
+    const cards = await page.evaluate(() => {
+      const allLinks = Array.from(document.querySelectorAll('a[href]'));
+      const seen = new Set();
+      const list = [];
+
+      for (const a of allLinks) {
+        if (!a.href.includes('ofertas.canaltech.com.br/') || a.href.endsWith('ofertas.canaltech.com.br/')) continue;
+        if (seen.has(a.href)) continue;
+
+        let box = a.parentElement;
+        let card = null;
+        for (let i = 0; i < 6 && box; i++) {
+          const txt = (box.innerText || '').replace(/\s*,\s*/g, ',');
+          if (/R\$\s*[\d.]+,\d{2}/.test(txt) && txt.length >= 20 && txt.length <= 950) {
+            card = box;
+            break;
+          }
+          box = box.parentElement;
+        }
+        if (!card) continue;
+
+        const fullContent = (card.innerHTML || '') + ' ' + (card.innerText || '');
+        if (!/mercado\s*livre|mercadolivre|meli\.la/i.test(fullContent)) continue;
+
+        const candidates = Array.from(card.querySelectorAll('h2, h3, h4, p, a'))
+          .map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim())
+          .filter((t) => t.length >= 15 && !/^mercado\s*livre$/i.test(t) && !/^R\$/.test(t));
+
+        const title = candidates[0] || '';
+        if (!title) continue;
+
+        seen.add(a.href);
+        const imgs = Array.from(card.querySelectorAll('img[src^="http"]'));
+        const productImg = imgs.find((im) => !/logo|icon|mercado/i.test((im.alt || '') + im.src));
+
+        list.push({
+          title,
+          href: a.href,
+          rawText: card.innerText || '',
+          image: productImg ? productImg.src : null
+        });
+      }
+      return list;
+    });
+
+    console.log(`[Canaltech Ofertas] ${cards.length} ofertas ML encontradas.`);
+
+    for (const item of cards.slice(0, 12)) {
+      if (!isValidProductTitle(item.title)) continue;
+      const { price, oldPrice } = extractCashPrices(item.rawText);
+      if (!price || price <= 0) continue;
+
+      const affiliateUrl = await resolveToSpecificProductUrl(context, [item.href]);
+      if (!affiliateUrl) continue;
+
+      const finalImage = await enrichFromMlProductPage(affiliateUrl, sanitizeProductImage(item.image));
+
+      results.push({
+        external_id: extractExternalId(affiliateUrl),
+        title: item.title,
+        store: 'ml',
+        category: inferCategory(item.title),
+        old_price: oldPrice,
+        price,
+        coupon: null,
+        temp: 50,
+        image: finalImage,
+        url: affiliateUrl,
+        description: 'Oferta verificada no Mercado Livre.'
+      });
+      await sleep(150);
+    }
+  } catch (err) {
+    console.error(`[Canaltech Ofertas] Erro: ${err.message}`);
+  } finally {
+    await page.close();
+  }
+
+  console.log(`[Canaltech Ofertas] ${results.length} produtos específicos convertidos.`);
+  return results;
+}
+
+async function syncSupabase(offers) {
+  const headers = getSupabaseHeaders();
+
+  const cutoffDate = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
+  await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?created_at=lt.${encodeURIComponent(cutoffDate)}&external_id=not.like.MANUAL_*`,
+    { method: 'DELETE', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?url=like.*lista.mercadolivre*&external_id=not.like.MANUAL_*`,
+    { method: 'DELETE', signal: AbortSignal.timeout(15000), headers }
+  );
+  await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?title=eq.MERCADO%20LIVRE&external_id=not.like.MANUAL_*`,
+    { method: 'DELETE', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  if (offers.length === 0) return 0;
+
+  const existingRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?select=external_id&limit=1000`,
+    { method: 'GET', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  const existingSet = new Set();
+  if (existingRes.ok) {
+    const rows = await existingRes.json();
+    for (const r of rows) {
+      if (r.external_id) existingSet.add(r.external_id);
+    }
+  }
+
+  const newOffers = offers.filter((o) => !existingSet.has(o.external_id));
+  if (newOffers.length === 0) return 0;
+
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/offers`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(20000),
+    headers: getSupabaseHeaders({
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    }),
+    body: JSON.stringify(newOffers)
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Erro ao gravar no Supabase: ${res.status} - ${errText}`);
+  }
+
+  return newOffers.length;
+}
+
+async function run() {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
+    throw new Error('Defina SUPABASE_URL e SUPABASE_SERVICE_KEY nos Secrets do GitHub.');
+  }
+
+  console.log('Iniciando coleta automática de produtos específicos do Mercado Livre...');
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-dev-shm-usage'
+    ]
+  });
+
+  const allCollected = [];
+
+  try {
+    const context = await browser.newContext({
+      userAgent: DESKTOP_UA,
+      locale: 'pt-BR',
+      viewport: { width: 1366, height: 768 }
+    });
+
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    });
+
+    const mlOfficialDeals = await scrapeMercadoLivreOfertas(context);
+    const tecnoblogDeals = await scrapeTecnoblogFeed(context);
+    const canaltechDeals = await scrapeCanaltechOfertas(context);
+
+    allCollected.push(...mlOfficialDeals, ...tecnoblogDeals, ...canaltechDeals);
+  } finally {
+    await browser.close();
+  }
+
+  const uniqueOffers = Array.from(new Map(allCollected.map((o) => [o.external_id, o])).values());
+  const insertedCount = await syncSupabase(uniqueOffers);
+  console.log(
+    `Sincronização concluída: ${uniqueOffers.length} produtos específicos coletados | ${insertedCount} novos salvos no Supabase.`
+  );
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
