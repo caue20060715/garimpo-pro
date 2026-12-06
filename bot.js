@@ -1,6 +1,4 @@
-// bot.js — Coletor 24/7 Sem Supervisão (Chrome Headless + Radar Backup) -> Supabase
-const fs = require('fs');
-
+// bot.js — Coletor 24/7 Sem Supervisão (Chromium + Radar de Ofertas) -> Supabase
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const ML_MATT_WORD = process.env.ML_MATT_WORD || '';
@@ -15,6 +13,7 @@ const TARGET_PAGES = [
   { url: 'https://lista.mercadolivre.com.br/controle-ps5_NoIndex_True', category: 'Games', minDiscount: 12 }
 ];
 
+const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function getSupabaseHeaders(extra = {}) {
@@ -28,7 +27,6 @@ function getSupabaseHeaders(extra = {}) {
   return headers;
 }
 
-// Limpa qualquer tag anterior e injeta exclusivamente o seu link de afiliado
 function buildMlAffiliateUrl(rawUrl) {
   try {
     const cleanBase = rawUrl.split('#')[0].split('?')[0];
@@ -48,55 +46,88 @@ function extractMlExternalId(cleanUrl, title) {
   return `ML_HASH_${slug}`;
 }
 
+function inferCategory(title) {
+  const t = (title || '').toLowerCase();
+  if (/(tv|smartphone|celular|iphone|samsung|galaxy|fone|headset|notebook|monitor|ssd|alexa|echo|kindle|tablet|carregador)/.test(t)) return 'Eletrônicos';
+  if (/(air fryer|fritadeira|cafeteira|liquidificador|panela|aspirador|micro-ondas|geladeira|fogão|cozinha|mop)/.test(t)) return 'Casa & Cozinha';
+  if (/(ps5|playstation|xbox|nintendo|switch|controle|dualsense|jogo|game)/.test(t)) return 'Games';
+  if (/(tênis|tenis|camiseta|bermuda|mochila|jaqueta|corrida|academia|whey|creatina)/.test(t)) return 'Moda & Esporte';
+  return 'Ofertas';
+}
+
 async function resolveMercadoLivreUrl(rawUrl) {
   try {
     let target = rawUrl.trim();
-    if (target.includes('mercadolivre.com/sec/') || target.includes('mercadolibre.com/sec/')) {
-      const res = await fetch(target, {
+    if (target.startsWith('/')) {
+      target = `https://gatry.com${target}`;
+    }
+
+    const res = await fetch(target, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        'Accept-Language': 'pt-BR,pt;q=0.9'
+      }
+    });
+
+    let finalUrl = res.url || target;
+    const html = await res.text();
+
+    // Caso o redirecionamento seja via HTML/JS
+    if (!finalUrl.includes('mercadolivre.com') && !finalUrl.includes('mercadolibre.com')) {
+      const mlLink = html.match(/https:\/\/(?:www\.|produto\.)?mercadoli(?:vre|bre)\.com(?:\.br)?\/[^"'\s<>]+/i);
+      if (mlLink) {
+        finalUrl = mlLink[0];
+      }
+    }
+
+    // Caso caia em link curto /sec/ ou /social/, extrai a URL canônica do produto
+    if (finalUrl.includes('/sec/') || finalUrl.includes('/social/')) {
+      const res2 = await fetch(finalUrl, {
         redirect: 'follow',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-        }
+        headers: { 'User-Agent': DESKTOP_UA }
       });
-      target = res.url || target;
-      if (target.includes('/social/')) {
-        const html = await res.text();
-        const mlbMatch = html.match(/https:\/\/(?:www|produto)\.mercadolivre\.com\.br\/[^"'\s\\]+MLB-?\d+[^"'\s\\]*/i);
+      finalUrl = res2.url || finalUrl;
+      const html2 = await res2.text();
+
+      const canonical = html2.match(/<link[^>]+rel="canonical"[^>]+href="([^"]+)"/i);
+      if (canonical && canonical[1].includes('mercadolivre.com.br')) {
+        finalUrl = canonical[1];
+      } else {
+        const mlbMatch = html2.match(/https:\/\/(?:www|produto)\.mercadolivre\.com\.br\/[^"'\s\\]+MLB-?\d+[^"'\s\\]*/i);
         if (mlbMatch) {
-          target = mlbMatch[0];
+          finalUrl = mlbMatch[0];
         } else {
-          const idOnly = html.match(/MLB-?(\d{8,14})/i);
-          if (idOnly) target = `https://produto.mercadolivre.com.br/MLB-${idOnly[1]}`;
+          const idOnly = html2.match(/MLB-?(\d{8,14})/i);
+          if (idOnly) finalUrl = `https://produto.mercadolivre.com.br/MLB-${idOnly[1]}`;
         }
       }
     }
-    if (!target.includes('mercadolivre.com.br')) return null;
-    return buildMlAffiliateUrl(target);
+
+    if (!finalUrl.includes('mercadolivre.com.br')) return null;
+    return buildMlAffiliateUrl(finalUrl);
   } catch {
     return null;
   }
 }
 
 // ============================================================================
-// CAMADA 1: NAVEGADOR GOOGLE CHROME REAL (Playwright Core)
+// CAMADA 1: NAVEGADOR CHROMIUM REAL (Playwright)
 // ============================================================================
 async function collectWithRealChrome() {
-  const chromePath = '/usr/bin/google-chrome';
-  if (!fs.existsSync(chromePath)) {
-    console.log('[Chrome] Binário não encontrado, avançando para Camada 2...');
-    return [];
-  }
-
   let playwright;
   try {
-    playwright = require('playwright-core');
+    playwright = require('playwright');
   } catch {
-    console.log('[Chrome] playwright-core não instalado, avançando para Camada 2...');
-    return [];
+    try {
+      playwright = require('playwright-core');
+    } catch {
+      console.log('[Chromium] Biblioteca não encontrada, avançando para Camada 2...');
+      return [];
+    }
   }
 
   const browser = await playwright.chromium.launch({
-    executablePath: chromePath,
     headless: true,
     args: [
       '--no-sandbox',
@@ -110,7 +141,7 @@ async function collectWithRealChrome() {
 
   try {
     const context = await browser.newContext({
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      userAgent: DESKTOP_UA,
       locale: 'pt-BR',
       viewport: { width: 1366, height: 768 }
     });
@@ -124,8 +155,11 @@ async function collectWithRealChrome() {
     for (const target of TARGET_PAGES) {
       try {
         await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        await page.waitForTimeout(3500);
+        await page.waitForTimeout(3000);
+        await page.evaluate(() => window.scrollBy(0, 1200));
+        await page.waitForTimeout(1500);
 
+        const pageTitle = await page.title();
         const rawItems = await page.evaluate(() => {
           const cards = document.querySelectorAll('.ui-search-layout__item, .poly-card, .promotion-item');
           const list = [];
@@ -177,9 +211,9 @@ async function collectWithRealChrome() {
           added++;
         }
 
-        console.log(`[Chrome] ${target.url} -> ${added} ofertas`);
+        console.log(`[Chromium] ${target.url} -> ${added} ofertas (título: "${pageTitle}")`);
       } catch (err) {
-        console.log(`[Chrome] Falha em ${target.url}: ${err.message}`);
+        console.log(`[Chromium] Falha em ${target.url}: ${err.message}`);
       }
     }
   } finally {
@@ -190,7 +224,7 @@ async function collectWithRealChrome() {
 }
 
 // ============================================================================
-// CAMADA 2: RADAR PÚBLICO DE BACKUP (Caso o IP do servidor seja barrado)
+// CAMADA 2: RADAR PÚBLICO DE OFERTAS (Segue redirecionamentos do Mercado Livre)
 // ============================================================================
 function decodeHtml(str) {
   return (str || '')
@@ -204,13 +238,13 @@ function decodeHtml(str) {
 }
 
 async function collectFromPublicRadar() {
-  console.log('[Radar Backup] Buscando ofertas públicas do Mercado Livre...');
+  console.log('[Radar Backup] Buscando ofertas recentes do Mercado Livre...');
   const collected = [];
 
   try {
     const res = await fetch('https://gatry.com', {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'User-Agent': DESKTOP_UA,
         'Accept-Language': 'pt-BR,pt;q=0.9'
       }
     });
@@ -221,26 +255,28 @@ async function collectFromPublicRadar() {
     }
 
     const html = await res.text();
-    const articles = html.split('<article').slice(1);
+    const blocks = html.split(/<(?:article|div class="promocao)/i).slice(1);
 
-    for (const art of articles) {
-      if (!/mercadolivre\.com|mercadolibre\.com/i.test(art)) continue;
+    for (const block of blocks) {
+      if (!/Mercado\s*Livre/i.test(block)) continue;
 
-      const linkMatch = art.match(/href="(https:\/\/[^"]*mercadoli(?:vre|bre)\.com[^"]*)"/i);
+      const linkMatch =
+        block.match(/href="((?:https:\/\/gatry\.com)?\/promocao\/ir\/[^"]+)"/i) ||
+        block.match(/href="(https:\/\/[^"]*mercadoli(?:vre|bre)\.com[^"]*)"/i);
       if (!linkMatch) continue;
 
       const titleMatch =
-        art.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i) ||
-        art.match(/alt="([^"]+)"/i);
+        block.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i) ||
+        block.match(/alt="([^"]+)"/i);
       const title = decodeHtml(titleMatch ? titleMatch[1] : '');
       if (!title) continue;
 
-      const priceMatch = art.match(/R\$\s*([\d.]+,\d{2})/);
+      const priceMatch = block.match(/R\$\s*([\d.]+,\d{2})/);
       if (!priceMatch) continue;
       const price = parseFloat(priceMatch[1].replace(/\./g, '').replace(',', '.'));
       if (!price || price <= 0) continue;
 
-      const imgMatch = art.match(/<img[^>]+src="(https?:\/\/[^"]+)"/i);
+      const imgMatch = block.match(/<img[^>]+(?:data-src|src)="(https?:\/\/[^"]+)"/i);
       const image = imgMatch ? imgMatch[1] : null;
 
       const affiliateUrl = await resolveMercadoLivreUrl(linkMatch[1]);
@@ -250,17 +286,17 @@ async function collectFromPublicRadar() {
         external_id: extractMlExternalId(affiliateUrl, title),
         title,
         store: 'ml',
-        category: 'Ofertas',
+        category: inferCategory(title),
         old_price: null,
         price,
         coupon: null,
-        temp: 35,
+        temp: 40,
         image,
         url: affiliateUrl,
         description: 'Oferta em destaque selecionada automaticamente no Mercado Livre.'
       });
 
-      await sleep(250);
+      await sleep(300);
     }
   } catch (err) {
     console.error('[Radar Backup] Erro:', err.message);
