@@ -2,7 +2,7 @@ name: Coletor Automático Mercado Livre
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '0 * * * *' # Roda automaticamente de hora em hora, 24h por dia
   workflow_dispatch:
 
 jobs:
@@ -17,7 +17,10 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Rodar robô coletor
+      - name: Instalar navegador Chromium
+        run: npm install playwright && npx playwright install --with-deps chromium
+
+      - name: Rodar robô coletor 24/7
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
