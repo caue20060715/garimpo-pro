@@ -95,7 +95,7 @@
   <main class="max-w-6xl mx-auto px-4 py-6">
     <div id="loadingState" class="text-center py-16">
       <div class="inline-block w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
-      <p class="text-sm text-gray-500 mt-3">Sincronizando ofertas em tempo real...</p>
+      <p id="loadingText" class="text-sm text-gray-500 mt-3">Sincronizando ofertas em tempo real...</p>
     </div>
 
     <div id="offersGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 hidden"></div>
@@ -103,11 +103,11 @@
     <div id="emptyState" class="hidden text-center py-16 bg-white rounded-2xl border border-gray-200">
       <i data-lucide="search-x" class="w-12 h-12 text-gray-400 mx-auto mb-3"></i>
       <h3 class="text-lg font-bold text-gray-700">Nenhuma oferta encontrada</h3>
-      <p class="text-sm text-gray-500 mt-1">Limpe os filtros ou aguarde a próxima coleta automática.</p>
+      <p class="text-sm text-gray-500 mt-1">Aguarde a próxima sincronização automática ou use "+ Postar Oferta".</p>
     </div>
   </main>
 
-  <!-- MODAL 1: Detalhes do Produto (Onde o cupom oculto é revelado) -->
+  <!-- MODAL 1: Detalhes do Produto (Cupom oculto revelado ao clicar) -->
   <div id="productModal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4" onclick="closeModalOnBackdrop(event, 'productModal')">
     <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative">
       <button onclick="closeModal('productModal')" class="absolute top-4 right-4 bg-gray-100 hover:bg-gray-200 text-gray-600 p-2 rounded-full transition">
@@ -117,7 +117,7 @@
     </div>
   </div>
 
-  <!-- MODAL 2: Postar Oferta Manual (Cupom Secreto) -->
+  <!-- MODAL 2: Postar Oferta Manual -->
   <div id="postModal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4" onclick="closeModalOnBackdrop(event, 'postModal')">
     <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative">
       <div class="flex items-center justify-between pb-4 border-b border-gray-100">
@@ -196,212 +196,412 @@
   </div>
 
   <script>
-    // =========================================================================
-    // CONFIGURAÇÃO GLOBAL (100% Preenchida e Conectada)
-    // =========================================================================
     const CONFIG = {
       SUPABASE_URL: 'https://ufvousbqyebhkdbyqkea.supabase.co',
       SUPABASE_ANON_KEY: 'sb_publishable__dd1Nhji6MtG665ejAWTiA_19l-DImI',
       ML_MATT_WORD: 'cs20251101100812',
       ML_MATT_TOOL: '66110075'
     };
-    // =========================================================================
 
+    const FALLBACK_IMG = 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=500&q=80';
     const db = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 
     let offers = [];
+    let votedOffers = JSON.parse(localStorage.getItem('garimpo_votes')) || {};
+    let adminPassword = sessionStorage.getItem('garimpo_admin_pass') || '';
 
-    // ---------- utilidades ----------
-    const esc = (s) =>
-      String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const safeUrl = (u) => {
-      try {
-        const p = new URL(u);
-        return p.protocol === 'https:' || p.protocol === 'http:' ? p.href : '#';
-      } catch {
-        return '#';
-      }
-    };
-    const brl = (n) => Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-    const discountOf = (o) =>
-      Number(o.old_price) > Number(o.price) && Number(o.price) > 0
-        ? Math.round((1 - Number(o.price) / Number(o.old_price)) * 100)
-        : 0;
-    const $ = (id) => document.getElementById(id);
-    const refreshIcons = () => window.lucide && window.lucide.createIcons();
-
-    function showToast(msg) {
-      $('toastMessage').textContent = msg;
-      const t = $('toast');
-      t.classList.remove('translate-y-20', 'opacity-0');
-      setTimeout(() => t.classList.add('translate-y-20', 'opacity-0'), 2800);
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
     }
 
-    // ---------- carregar ofertas ----------
+    function formatBRL(val) {
+      return Number(val).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    }
+
+    function buildAffiliateUrl(rawUrl) {
+      try {
+        const urlObj = new URL(rawUrl.trim());
+        const host = urlObj.hostname.toLowerCase();
+
+        if (host.includes('mercadolivre.') || host.includes('mercadolibre.')) {
+          if (urlObj.pathname.startsWith('/sec/')) return rawUrl.trim();
+          if (CONFIG.ML_MATT_WORD) urlObj.searchParams.set('matt_word', CONFIG.ML_MATT_WORD);
+          if (CONFIG.ML_MATT_TOOL) urlObj.searchParams.set('matt_tool', CONFIG.ML_MATT_TOOL);
+          return urlObj.toString();
+        }
+
+        return rawUrl.trim();
+      } catch {
+        return rawUrl;
+      }
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMessage').textContent = msg;
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      setTimeout(() => toast.classList.add('translate-y-20', 'opacity-0'), 3500);
+    }
+
     async function loadOffers() {
+      const loading = document.getElementById('loadingState');
+      const grid = document.getElementById('offersGrid');
+
       const { data, error } = await db
         .from('offers')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(500);
+        .limit(150);
 
-      $('loadingState').classList.add('hidden');
+      loading.classList.add('hidden');
+      grid.classList.remove('hidden');
+
       if (error) {
-        console.error(error);
-        $('emptyState').querySelector('h3').textContent = 'Não foi possível carregar as ofertas';
-        $('emptyState').querySelector('p').textContent = 'Tente recarregar a página em instantes.';
-        $('emptyState').classList.remove('hidden');
+        console.error('Erro Supabase:', error);
+        showToast('Erro ao carregar ofertas. Verifique a conexão com o Supabase.');
         return;
       }
+
       offers = data || [];
       renderOffers();
     }
 
-    // ---------- listagem ----------
     function renderOffers() {
-      const q = $('searchInput').value.trim().toLowerCase();
-      const cat = $('categoryFilter').value;
-      const sort = $('sortFilter').value;
+      const grid = document.getElementById('offersGrid');
+      const emptyState = document.getElementById('emptyState');
+      const query = document.getElementById('searchInput').value.toLowerCase().trim();
+      const category = document.getElementById('categoryFilter').value;
+      const sort = document.getElementById('sortFilter').value;
 
-      let list = offers.filter(
-        (o) =>
-          (cat === 'all' || o.category === cat) &&
-          (!q || `${o.title} ${o.category} ${o.description || ''}`.toLowerCase().includes(q))
-      );
+      let filtered = offers.filter(item => {
+        const matchesCat = category === 'all' || item.category === category;
+        const matchesQuery =
+          !query ||
+          (item.title || '').toLowerCase().includes(query) ||
+          (item.category || '').toLowerCase().includes(query);
+        return matchesCat && matchesQuery;
+      });
 
-      if (sort === 'hot') list.sort((a, b) => (b.temp || 0) - (a.temp || 0));
-      else if (sort === 'discount') list.sort((a, b) => discountOf(b) - discountOf(a));
-      else list.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      if (sort === 'hot') filtered.sort((a, b) => (b.temp || 0) - (a.temp || 0));
+      if (sort === 'recent') filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      if (sort === 'discount') {
+        filtered.sort((a, b) => {
+          const discA = a.old_price > a.price ? (a.old_price - a.price) / a.old_price : 0;
+          const discB = b.old_price > b.price ? (b.old_price - b.price) / b.old_price : 0;
+          return discB - discA;
+        });
+      }
 
-      const grid = $('offersGrid');
-      if (list.length === 0) {
-        grid.classList.add('hidden');
-        $('emptyState').classList.remove('hidden');
+      if (filtered.length === 0) {
+        grid.innerHTML = '';
+        emptyState.classList.remove('hidden');
         return;
       }
-      $('emptyState').classList.add('hidden');
-      grid.classList.remove('hidden');
 
-      grid.innerHTML = list
-        .map((o) => {
-          const d = discountOf(o);
-          return `
-          <article class="card-hover bg-white rounded-2xl border border-gray-200 overflow-hidden flex flex-col cursor-pointer" data-id="${esc(o.id)}">
-            <div class="relative bg-white h-44 flex items-center justify-center p-3">
-              ${o.image ? `<img src="${esc(safeUrl(o.image))}" alt="" loading="lazy" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain" />` : ''}
-              ${d > 0 ? `<span class="absolute top-2 left-2 bg-emerald-500 text-white text-xs font-bold px-2 py-1 rounded-lg">-${d}%</span>` : ''}
-              ${o.coupon ? `<span class="absolute top-2 right-2 bg-orange-500 text-white text-xs font-bold px-2 py-1 rounded-lg">CUPOM</span>` : ''}
-            </div>
-            <div class="p-4 flex flex-col flex-1">
-              <span class="text-[11px] font-semibold text-orange-600 uppercase">${esc(o.category || 'Ofertas')}</span>
-              <h3 class="text-sm font-semibold text-gray-800 mt-1 line-clamp-2">${esc(o.title)}</h3>
-              <div class="mt-auto pt-3">
-                ${Number(o.old_price) > Number(o.price) ? `<div class="text-xs text-gray-400 line-through">${brl(o.old_price)}</div>` : ''}
-                <div class="text-xl font-extrabold text-gray-900">${brl(o.price)}</div>
+      emptyState.classList.add('hidden');
+
+      grid.innerHTML = filtered.map(offer => {
+        const discountPct = offer.old_price && offer.old_price > offer.price
+          ? Math.round(((offer.old_price - offer.price) / offer.old_price) * 100)
+          : 0;
+
+        const tempVal = offer.temp || 0;
+        const userVote = votedOffers[offer.id] || 0;
+        const tempColor = tempVal >= 100 ? 'text-red-600' : tempVal >= 30 ? 'text-orange-500' : 'text-blue-600';
+
+        const hiddenCouponBadge = offer.coupon
+          ? `<div class="mt-2.5 flex items-center justify-between bg-emerald-50 border border-dashed border-emerald-300 rounded-lg px-2.5 py-1.5 text-xs text-emerald-800">
+               <span class="flex items-center gap-1.5 font-semibold">
+                 <i data-lucide="ticket" class="w-3.5 h-3.5 text-emerald-600"></i>
+                 Cupom oculto disponível
+               </span>
+               <span class="text-[11px] underline font-medium">Clique p/ revelar</span>
+             </div>`
+          : '';
+
+        return `
+          <article onclick="openProductModal(${offer.id})" class="bg-white rounded-2xl border border-gray-200/90 overflow-hidden flex flex-col justify-between cursor-pointer card-hover">
+            <div>
+              <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+                <div class="inline-flex items-center bg-gray-100 rounded-full p-0.5 border border-gray-200" onclick="event.stopPropagation()">
+                  <button onclick="voteOffer(${offer.id}, -1)" class="w-6 h-6 rounded-full flex items-center justify-center hover:bg-blue-100 text-blue-600 font-bold ${userVote === -1 ? 'bg-blue-100' : ''}">-</button>
+                  <span class="px-2 text-xs font-extrabold ${tempColor}">${tempVal}°</span>
+                  <button onclick="voteOffer(${offer.id}, 1)" class="w-6 h-6 rounded-full flex items-center justify-center hover:bg-red-100 text-red-600 font-bold ${userVote === 1 ? 'bg-red-100' : ''}">+</button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-yellow-300 text-slate-900">Mercado Livre</span>
+                  ${adminPassword ? `<button onclick="event.stopPropagation(); deleteOffer(${offer.id})" class="text-gray-400 hover:text-red-600 p-1" title="Excluir oferta"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+                </div>
+              </div>
+
+              <div class="relative h-44 bg-white px-4 flex items-center justify-center">
+                <img
+                  src="${escapeHtml(offer.image || FALLBACK_IMG)}"
+                  onerror="this.onerror=null;this.src='${FALLBACK_IMG}'"
+                  alt="${escapeHtml(offer.title)}"
+                  class="max-h-40 object-contain"
+                  loading="lazy"
+                />
+                ${discountPct > 0 ? `<span class="absolute bottom-2 left-4 bg-emerald-600 text-white text-[11px] font-extrabold px-2 py-0.5 rounded-md">-${discountPct}%</span>` : ''}
+              </div>
+
+              <div class="p-4 pt-2">
+                <span class="text-[11px] text-gray-400 font-medium">${escapeHtml(offer.category || 'Ofertas')}</span>
+                <h2 class="font-bold text-gray-900 text-sm leading-snug line-clamp-2 mt-0.5">${escapeHtml(offer.title)}</h2>
+
+                <div class="mt-3">
+                  ${offer.old_price && offer.old_price > offer.price ? `<span class="text-xs text-gray-400 line-through block">${formatBRL(offer.old_price)}</span>` : ''}
+                  <span class="text-xl font-extrabold text-orange-600">${formatBRL(offer.price)}</span>
+                </div>
+
+                ${hiddenCouponBadge}
               </div>
             </div>
-          </article>`;
-        })
-        .join('');
-      refreshIcons();
-    }
 
-    // ---------- detalhes / cupom ----------
-    function openProduct(id) {
-      const o = offers.find((x) => String(x.id) === String(id));
-      if (!o) return;
-      const d = discountOf(o);
-      $('productModalContent').innerHTML = `
-        <div class="grid sm:grid-cols-2 gap-5">
-          <div class="bg-white flex items-center justify-center p-2">
-            ${o.image ? `<img src="${esc(safeUrl(o.image))}" alt="" referrerpolicy="no-referrer" class="max-h-64 object-contain" />` : ''}
-          </div>
-          <div>
-            <span class="text-[11px] font-semibold text-orange-600 uppercase">${esc(o.category || 'Ofertas')}</span>
-            <h2 class="text-lg font-bold text-gray-900 mt-1">${esc(o.title)}</h2>
-            <div class="mt-3">
-              ${Number(o.old_price) > Number(o.price) ? `<span class="text-sm text-gray-400 line-through mr-2">${brl(o.old_price)}</span>` : ''}
-              ${d > 0 ? `<span class="bg-emerald-500 text-white text-xs font-bold px-2 py-0.5 rounded">-${d}%</span>` : ''}
-              <div class="text-3xl font-extrabold text-gray-900">${brl(o.price)}</div>
+            <div class="px-4 pb-4 pt-1">
+              <div class="w-full bg-slate-900 hover:bg-orange-500 text-white text-xs font-bold py-2.5 rounded-xl text-center transition flex items-center justify-center gap-1.5">
+                <span>${offer.coupon ? 'Ver Cupom e Oferta' : 'Pegar Promoção'}</span>
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </div>
             </div>
-            ${o.description ? `<p class="text-sm text-gray-600 mt-3">${esc(o.description)}</p>` : ''}
-            ${
-              o.coupon
-                ? `<div class="mt-4 p-3 rounded-xl bg-orange-50 border border-orange-200">
-                     <div class="text-xs font-semibold text-orange-700 uppercase mb-1">Cupom</div>
-                     <button id="revealCouponBtn" data-code="${esc(o.coupon)}" class="w-full text-sm font-bold bg-orange-500 hover:bg-orange-600 text-white rounded-lg py-2">Revelar e copiar cupom</button>
-                   </div>`
-                : ''
-            }
-            <a href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer sponsored"
-               class="mt-4 block text-center bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-bold rounded-xl py-3 shadow transition">
-              Ver no Mercado Livre
-            </a>
-            <p class="text-[11px] text-gray-400 mt-2">Preço e disponibilidade podem mudar. Confira no site do Mercado Livre.</p>
-          </div>
-        </div>`;
-      openModal('productModal');
-      refreshIcons();
+          </article>
+        `;
+      }).join('');
+
+      lucide.createIcons();
     }
 
-    // ---------- modais ----------
-    function openModal(id) {
-      const m = $(id);
-      m.classList.remove('hidden');
-      m.classList.add('flex');
+    function openProductModal(id) {
+      const offer = offers.find(o => o.id === id);
+      if (!offer) return;
+
+      const affiliateLink = buildAffiliateUrl(offer.url);
+      const discountPct = offer.old_price && offer.old_price > offer.price
+        ? Math.round(((offer.old_price - offer.price) / offer.old_price) * 100)
+        : 0;
+
+      const safeCoupon = escapeHtml(offer.coupon || '');
+
+      const couponSection = offer.coupon
+        ? `
+          <div class="bg-emerald-50 border-2 border-dashed border-emerald-400 rounded-xl p-4 my-4">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <span class="text-xs font-bold uppercase text-emerald-700 flex items-center gap-1">
+                  <i data-lucide="unlock" class="w-3.5 h-3.5"></i> Cupom de Desconto Liberado!
+                </span>
+                <div class="mt-1 flex items-center gap-2">
+                  <code class="text-lg sm:text-xl font-black tracking-wider text-emerald-950 bg-white px-3 py-1 rounded-lg border border-emerald-200 select-all">${safeCoupon}</code>
+                  <button data-coupon="${safeCoupon}" onclick="copyCoupon(this.dataset.coupon)" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg transition flex items-center gap-1">
+                    <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copiar
+                  </button>
+                </div>
+              </div>
+              <p class="text-[11px] text-emerald-800 max-w-xs">
+                Aplique este código na tela de pagamento do <strong>Mercado Livre</strong> antes de concluir o pedido.
+              </p>
+            </div>
+          </div>
+        `
+        : '';
+
+      document.getElementById('productModalContent').innerHTML = `
+        <div class="flex items-center gap-2 mb-3">
+          <span class="text-xs font-bold px-2.5 py-1 rounded-md bg-yellow-300 text-slate-900">
+            Mercado Livre
+          </span>
+          <span class="text-xs text-gray-500">${escapeHtml(offer.category || 'Ofertas')}</span>
+          <span class="text-xs font-bold text-orange-600 ml-auto mr-8">🔥 ${offer.temp || 0}°</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-5 gap-5 items-center">
+          <div class="sm:col-span-2 bg-gray-50 rounded-xl p-4 flex items-center justify-center border border-gray-100">
+            <img
+              src="${escapeHtml(offer.image || FALLBACK_IMG)}"
+              onerror="this.onerror=null;this.src='${FALLBACK_IMG}'"
+              alt="${escapeHtml(offer.title)}"
+              class="max-h-48 object-contain"
+            />
+          </div>
+
+          <div class="sm:col-span-3">
+            <h2 class="text-lg sm:text-xl font-extrabold text-gray-900 leading-snug">${escapeHtml(offer.title)}</h2>
+            <p class="text-sm text-gray-600 mt-2">${escapeHtml(offer.description || 'Oferta verificada.')}</p>
+
+            <div class="mt-4 flex items-baseline gap-2.5">
+              ${offer.old_price && offer.old_price > offer.price ? `<span class="text-sm text-gray-400 line-through">${formatBRL(offer.old_price)}</span>` : ''}
+              <span class="text-3xl font-black text-orange-600">${formatBRL(offer.price)}</span>
+              ${discountPct > 0 ? `<span class="bg-emerald-100 text-emerald-800 text-xs font-extrabold px-2 py-0.5 rounded">-${discountPct}% OFF</span>` : ''}
+            </div>
+          </div>
+        </div>
+
+        ${couponSection}
+
+        <div class="mt-5 flex flex-col sm:flex-row gap-2.5">
+          <a
+            href="${escapeHtml(affiliateLink)}"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-coupon="${safeCoupon}"
+            onclick="if(this.dataset.coupon) copyCoupon(this.dataset.coupon)"
+            class="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-md transition flex items-center justify-center gap-2"
+          >
+            <span>${offer.coupon ? 'Copiar Cupom e Ir para Mercado Livre' : 'Ir para Mercado Livre'}</span>
+            <i data-lucide="external-link" class="w-4 h-4"></i>
+          </a>
+
+          <button
+            onclick="copyWhatsappShare(${offer.id})"
+            class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs sm:text-sm py-3.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5"
+          >
+            <i data-lucide="share-2" class="w-4 h-4"></i>
+            <span>Copiar p/ Grupo</span>
+          </button>
+        </div>
+      `;
+
+      openModal('productModal');
+      lucide.createIcons();
     }
-    function closeModal(id) {
-      const m = $(id);
-      m.classList.add('hidden');
-      m.classList.remove('flex');
+
+    function copyCoupon(code) {
+      if (!code) return;
+      navigator.clipboard.writeText(code);
+      showToast(`Cupom "${code}" copiado!`);
     }
-    function closeModalOnBackdrop(e, id) {
-      if (e.target.id === id) closeModal(id);
+
+    function copyWhatsappShare(id) {
+      const offer = offers.find(o => o.id === id);
+      if (!offer) return;
+      const link = buildAffiliateUrl(offer.url);
+      let msg = `🔥 *OFERTA MERCADO LIVRE*\n\n`;
+      msg += `📦 ${offer.title}\n`;
+      if (offer.old_price && offer.old_price > offer.price) msg += `❌ De: ~${formatBRL(offer.old_price)}~\n`;
+      msg += `✅ *Por: ${formatBRL(offer.price)}*\n`;
+      if (offer.coupon) msg += `🎟️ Cupom: *${offer.coupon}*\n`;
+      msg += `\n🛒 Compre aqui: ${link}`;
+
+      navigator.clipboard.writeText(msg);
+      showToast('Texto para grupo copiado!');
     }
-    function openPostModal() {
-      openModal('postModal');
+
+    async function voteOffer(id, direction) {
+      const offer = offers.find(o => o.id === id);
+      if (!offer) return;
+
+      const prev = votedOffers[id] || 0;
+      const delta = prev === direction ? -direction : direction - prev;
+
+      if (prev === direction) delete votedOffers[id];
+      else votedOffers[id] = direction;
+
+      offer.temp = (offer.temp || 0) + delta;
+      localStorage.setItem('garimpo_votes', JSON.stringify(votedOffers));
+      renderOffers();
+
+      await db.rpc('vote_offer', { p_offer_id: id, p_delta: delta });
     }
+
     function resetFilters() {
-      $('searchInput').value = '';
-      $('categoryFilter').value = 'all';
-      $('sortFilter').value = 'recent';
+      document.getElementById('searchInput').value = '';
+      document.getElementById('categoryFilter').value = 'all';
+      document.getElementById('sortFilter').value = 'recent';
       renderOffers();
     }
 
-    // ---------- admin / postagem manual ----------
-    // A postagem manual depende da função de banco criada no seu setup.sql (valida a senha de admin).
-    // O arquivo setup.sql não está no repositório, então esta parte ainda não está ligada.
     function toggleAdminMode() {
-      showToast('Modo admin: use "Postar Oferta" com a senha do setup.sql.');
-    }
-    function submitManualOffer(e) {
-      e.preventDefault();
-      showToast('Postagem manual ainda não está ligada ao banco (falta o setup.sql).');
-    }
-
-    // ---------- eventos ----------
-    document.addEventListener('click', (e) => {
-      const btn = e.target.closest('#revealCouponBtn');
-      if (btn) {
-        const code = btn.dataset.code;
-        btn.textContent = code;
-        navigator.clipboard?.writeText(code).then(() => showToast('Cupom copiado!')).catch(() => {});
+      if (adminPassword) {
+        adminPassword = '';
+        sessionStorage.removeItem('garimpo_admin_pass');
+        showToast('Modo Admin desativado.');
+        renderOffers();
         return;
       }
-      const card = e.target.closest('article[data-id]');
-      if (card) openProduct(card.dataset.id);
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeModal('productModal');
-        closeModal('postModal');
+      const pass = prompt('Digite a senha de Administrador:');
+      if (pass) {
+        adminPassword = pass;
+        sessionStorage.setItem('garimpo_admin_pass', pass);
+        showToast('Modo Admin ativado.');
+        renderOffers();
       }
-    });
+    }
 
-    refreshIcons();
+    function openPostModal() {
+      if (adminPassword) document.getElementById('postAdminPass').value = adminPassword;
+      openModal('postModal');
+    }
+
+    async function submitManualOffer(e) {
+      e.preventDefault();
+      const pass = document.getElementById('postAdminPass').value.trim();
+      const rawUrl = document.getElementById('postUrl').value.trim();
+
+      const { error } = await db.rpc('admin_add_offer', {
+        p_password: pass,
+        p_title: document.getElementById('postTitle').value.trim(),
+        p_store: 'ml',
+        p_category: document.getElementById('postCategory').value,
+        p_old_price: parseFloat(document.getElementById('postOldPrice').value) || 0,
+        p_price: parseFloat(document.getElementById('postPrice').value),
+        p_coupon: document.getElementById('postCoupon').value.trim(),
+        p_image: document.getElementById('postImage').value.trim() || FALLBACK_IMG,
+        p_url: buildAffiliateUrl(rawUrl),
+        p_description: document.getElementById('postDesc').value.trim()
+      });
+
+      if (error) {
+        alert('Erro ao publicar: ' + error.message);
+        return;
+      }
+
+      adminPassword = pass;
+      sessionStorage.setItem('garimpo_admin_pass', pass);
+      closeModal('postModal');
+      showToast('Oferta publicada!');
+      loadOffers();
+    }
+
+    async function deleteOffer(id) {
+      if (!confirm('Remover esta oferta do site?')) return;
+      const { error } = await db.rpc('admin_delete_offer', {
+        p_password: adminPassword,
+        p_offer_id: id
+      });
+
+      if (error) {
+        alert('Senha incorreta ou erro: ' + error.message);
+        return;
+      }
+
+      showToast('Oferta removida.');
+      loadOffers();
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function closeModalOnBackdrop(e, id) {
+      if (e.target.id === id) closeModal(id);
+    }
+
+    lucide.createIcons();
     loadOffers();
-    // atualiza sozinho a cada 5 minutos para refletir a coleta automática
-    setInterval(loadOffers, 5 * 60 * 1000);
   </script>
 </body>
 </html>
