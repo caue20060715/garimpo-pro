@@ -1,11 +1,5 @@
 // bot.js — Coletor 24/7 de Produtos Específicos do Mercado Livre -> Afiliado ML -> Supabase
-let playwrightLib;
-try {
-  playwrightLib = require('playwright');
-} catch {
-  playwrightLib = require('playwright-core');
-}
-const { chromium } = playwrightLib;
+const { chromium } = require('playwright');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_SERVICE_KEY = (process.env.SUPABASE_SERVICE_KEY || '').trim();
@@ -36,8 +30,7 @@ function decodeHtml(str) {
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&#39;/g, "'")
+    .replace(/&#0?39;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/<[^>]*>/g, ' ')
@@ -55,19 +48,15 @@ function unescapeSlashes(str) {
     .replace(/&amp;/g, '&');
 }
 
-function isOtherStoreTitle(title) {
-  return /\b(amazon|magalu|magazine\s*luiza|shopee|kabum|aliexpress|casas\s*bahia|carrefour|fast\s*shop|ponto\s*frio|extra\.com)\b/i.test(
-    title || ''
-  );
-}
-
 function isValidProductTitle(title) {
   const clean = (title || '').replace(/\s+/g, ' ').trim();
   if (clean.length < 12) return false;
   if (/^(mercado\s*livre|ver\s*oferta|ir\s*para\s*loja|pegar\s*promoção|ofertas?|mais\s*vendidos)$/i.test(clean)) {
     return false;
   }
-  if (isOtherStoreTitle(clean)) return false;
+  if (/\b(amazon|magalu|magazine\s*luiza|shopee|kabum|aliexpress|casas\s*bahia|carrefour|fast\s*shop|ponto\s*frio|extra\.com)\b/i.test(clean)) {
+    return false;
+  }
   return true;
 }
 
@@ -79,7 +68,6 @@ function sanitizeProductImage(imgUrl) {
   return imgUrl.replace(/^http:\/\//i, 'https://');
 }
 
-// Extrai preços à vista ignorando parcelas (ex: "10x de R$ 113,34") e assinaturas
 function extractCashPrices(rawText) {
   const cleaned = (rawText || '')
     .replace(/\s*,\s*/g, ',')
@@ -95,17 +83,15 @@ function extractCashPrices(rawText) {
   if (porMatch) {
     const targetPrice = parseFloat(porMatch[1].replace(/\./g, '').replace(',', '.'));
     if (Number.isFinite(targetPrice) && targetPrice >= 15) {
-      const higherPrices = matches.filter((p) => p > targetPrice * 1.05 && p < targetPrice * 4);
-      const oldPrice = higherPrices.length > 0 ? Math.max(...higherPrices) : 0;
-      return { price: targetPrice, oldPrice };
+      const higher = matches.filter((p) => p > targetPrice * 1.05 && p < targetPrice * 4);
+      return { price: targetPrice, oldPrice: higher.length > 0 ? Math.max(...higher) : 0 };
     }
   }
 
   if (matches.length === 0) return { price: 0, oldPrice: 0 };
   const price = Math.min(...matches);
-  const higherPrices = matches.filter((p) => p > price * 1.05 && p < price * 4);
-  const oldPrice = higherPrices.length > 0 ? Math.max(...higherPrices) : 0;
-  return { price, oldPrice };
+  const higher = matches.filter((p) => p > price * 1.05 && p < price * 4);
+  return { price, oldPrice: higher.length > 0 ? Math.max(...higher) : 0 };
 }
 
 function inferCategory(title) {
@@ -125,7 +111,7 @@ function inferCategory(title) {
   return 'Ofertas';
 }
 
-// Garante que o link aponte EXCLUSIVAMENTE para um produto específico do Mercado Livre (com MLB ID)
+// Aceita SOMENTE URLs de produtos específicos do Mercado Livre (com ID MLB)
 function normalizeSpecificProductUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -142,7 +128,6 @@ function normalizeSpecificProductUrl(rawUrl) {
       return null;
     }
 
-    // Rejeita páginas de busca, categorias, vitrines genéricas e links curtos não resolvidos
     if (
       host.startsWith('lista.') ||
       host.startsWith('click1.') ||
@@ -162,9 +147,7 @@ function normalizeSpecificProductUrl(rawUrl) {
       /MLB-?\d{7,14}/i.test(fullPath) ||
       host.startsWith('produto.');
 
-    if (!hasSpecificId) {
-      return null;
-    }
+    if (!hasSpecificId) return null;
 
     const clean = new URL(`${parsed.origin}${parsed.pathname}`);
     if (ML_MATT_WORD) clean.searchParams.set('matt_word', ML_MATT_WORD);
@@ -186,16 +169,15 @@ function extractSpecificUrlFromHtml(rawHtml) {
   const html = unescapeSlashes(rawHtml);
 
   const catalogMatch = html.match(
-    /https:\/\/www\.mercadolivre\.com\.br\/[a-z0-9-]+\/p\/MLB\d{6,14}/i
+    /https:\/\/www\.mercadolivre\.com\.br\/[^"'\s<>\\]+\/p\/MLB\d{6,14}/i
   );
   if (catalogMatch) return catalogMatch[0];
 
   const itemMatch = html.match(
-    /https:\/\/produto\.mercadolivre\.com\.br\/MLB-?\d{7,14}(?:-[a-z0-9-]+)?/i
+    /https:\/\/produto\.mercadolivre\.com\.br\/MLB-?\d{7,14}(?:-[^"'\s<>\\#?]+)?/i
   );
   if (itemMatch) return itemMatch[0];
 
-  // Busca URLs de produto encodadas dentro de links de redirecionamento
   const encodedMatch = html.match(
     /https%3A%2F%2F(?:www\.|produto\.)?mercadolivre\.com\.br[^"'&\s<>]+/i
   );
@@ -204,13 +186,6 @@ function extractSpecificUrlFromHtml(rawHtml) {
       const decoded = decodeURIComponent(encodedMatch[0]);
       if (normalizeSpecificProductUrl(decoded)) return decoded;
     } catch {}
-  }
-
-  const canonicalMatch =
-    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["'](https:\/\/[^"']+)["']/i) ||
-    html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["'](https:\/\/[^"']+)["']/i);
-  if (canonicalMatch && normalizeSpecificProductUrl(canonicalMatch[1])) {
-    return canonicalMatch[1];
   }
 
   const jsonIdMatch = html.match(/"(?:catalog_product_id|item_id|product_id)"\s*:\s*"(MLB\d{7,14})"/i);
@@ -251,18 +226,18 @@ async function resolveToSpecificProductUrl(context, candidateUrls) {
         }
 
         const html = await res.text();
-        const extractedProductUrl = extractSpecificUrlFromHtml(html);
-        if (extractedProductUrl) {
-          const tagged = normalizeSpecificProductUrl(extractedProductUrl);
+        const extracted = extractSpecificUrlFromHtml(html);
+        if (extracted) {
+          const tagged = normalizeSpecificProductUrl(extracted);
           if (tagged) return tagged;
         }
 
         const unescaped = unescapeSlashes(html);
-        const nextHopMatch = unescaped.match(
+        const nextHop = unescaped.match(
           /https:\/\/(?:(?:www\.)?mercadolivre\.com(?:\.br)?\/(?:sec|social)|meli\.la|tbnet\.me)\/[A-Za-z0-9_/?=&-]+/i
         );
-        if (nextHopMatch && nextHopMatch[0] !== current) {
-          current = nextHopMatch[0];
+        if (nextHop && nextHop[0] !== current) {
+          current = nextHop[0];
           continue;
         }
       } catch {
@@ -271,7 +246,7 @@ async function resolveToSpecificProductUrl(context, candidateUrls) {
       break;
     }
 
-    // Fallback via navegador real para seguir redirecionamentos JavaScript
+    // Abre no Chromium para extrair o link específico de páginas /social/ ou redirecionamentos JS
     const tab = await context.newPage();
     let foundInBrowser = null;
 
@@ -286,13 +261,23 @@ async function resolveToSpecificProductUrl(context, candidateUrls) {
       await tab.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
       await tab.waitForTimeout(2000);
 
+      foundInBrowser = foundInBrowser || normalizeSpecificProductUrl(tab.url());
+
       if (!foundInBrowser) {
-        foundInBrowser = normalizeSpecificProductUrl(tab.url());
+        const domLinks = await tab.evaluate(() =>
+          Array.from(document.querySelectorAll('a[href]')).map((a) => a.href)
+        );
+        for (const href of domLinks) {
+          const valid = normalizeSpecificProductUrl(href);
+          if (valid) {
+            foundInBrowser = valid;
+            break;
+          }
+        }
       }
 
       if (!foundInBrowser) {
-        const pageHtml = await tab.content();
-        const fromHtml = extractSpecificUrlFromHtml(pageHtml);
+        const fromHtml = extractSpecificUrlFromHtml(await tab.content());
         if (fromHtml) foundInBrowser = normalizeSpecificProductUrl(fromHtml);
       }
 
@@ -333,21 +318,20 @@ async function enrichFromMlProductPage(productUrl, currentImage) {
 }
 
 // ============================================================================
-// FONTE 1: VITRINES OFICIAIS DO MERCADO LIVRE (Ofertas + Mais Vendidos em Promoção)
+// FONTE 1: VITRINES OFICIAIS DO MERCADO LIVRE
 // ============================================================================
 async function scrapeMercadoLivreVitrines(context) {
-  const vitrineUrls = [
+  const vitrines = [
     { url: 'https://www.mercadolivre.com.br/ofertas', label: 'Ofertas', requireDiscount: false },
     { url: 'https://www.mercadolivre.com.br/mais-vendidos/MLB1051', label: 'Celulares', requireDiscount: true },
     { url: 'https://www.mercadolivre.com.br/mais-vendidos/MLB1648', label: 'Informática', requireDiscount: true },
-    { url: 'https://www.mercadolivre.com.br/mais-vendidos/MLB1574', label: 'Casa & Cozinha', requireDiscount: true },
-    { url: 'https://www.mercadolivre.com.br/mais-vendidos/MLB1144', label: 'Games', requireDiscount: true }
+    { url: 'https://www.mercadolivre.com.br/mais-vendidos/MLB1574', label: 'Casa & Cozinha', requireDiscount: true }
   ];
 
   const results = [];
   const seenUrls = new Set();
 
-  for (const vitrine of vitrineUrls) {
+  for (const vitrine of vitrines) {
     const page = await context.newPage();
     try {
       await page.goto(vitrine.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -368,8 +352,8 @@ async function scrapeMercadoLivreVitrines(context) {
           } catch {}
 
           const prodMatch =
-            decodedHref.match(/https:\/\/www\.mercadolivre\.com\.br\/[a-z0-9-]+\/p\/MLB\d{6,14}/i) ||
-            decodedHref.match(/https:\/\/produto\.mercadolivre\.com\.br\/MLB-?\d{7,14}(?:-[a-z0-9-]+)?/i);
+            decodedHref.match(/https:\/\/www\.mercadolivre\.com\.br\/[^"'\s#?]+\/p\/MLB\d{6,14}/i) ||
+            decodedHref.match(/https:\/\/produto\.mercadolivre\.com\.br\/MLB-?\d{7,14}(?:-[^"'\s#?]+)?/i);
 
           if (!prodMatch) continue;
           const cleanProductUrl = prodMatch[0];
@@ -403,17 +387,12 @@ async function scrapeMercadoLivreVitrines(context) {
           const imgSrc = img ? img.getAttribute('data-src') || img.src : null;
 
           localSeen.add(cleanProductUrl);
-          list.push({
-            title,
-            href: cleanProductUrl,
-            rawText: card.innerText || '',
-            image: imgSrc
-          });
+          list.push({ title, href: cleanProductUrl, rawText: card.innerText || '', image: imgSrc });
         }
         return list;
       });
 
-      console.log(`[ML ${vitrine.label}] Título: "${pageTitle}" | ${rawItems.length} itens encontrados.`);
+      console.log(`[ML ${vitrine.label}] "${pageTitle}" -> ${rawItems.length} itens encontrados.`);
 
       for (const item of rawItems.slice(0, 12)) {
         if (!isValidProductTitle(item.title)) continue;
@@ -452,7 +431,7 @@ async function scrapeMercadoLivreVitrines(context) {
     }
   }
 
-  console.log(`[ML Vitrines] Total de produtos específicos prontos: ${results.length}.`);
+  console.log(`[ML Vitrines] Total pronto: ${results.length}.`);
   return results;
 }
 
@@ -492,7 +471,7 @@ async function scrapeRssAchados(context) {
       for (const block of items) {
         const rawTitle = (block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
         const title = decodeHtml(rawTitle)
-          .replace(/^[(?:Achados|Oferta|Promoção)]\s*/i, '')
+          .replace(/^\[(?:Achados|Oferta|Promoção)\]\s*/i, '')
           .trim();
         const link = decodeHtml((block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || '');
         const content =
@@ -558,12 +537,12 @@ async function scrapeRssAchados(context) {
     }
   }
 
-  console.log(`[RSS Geral] Total de produtos específicos convertidos: ${results.length}.`);
+  console.log(`[RSS Geral] Total convertido: ${results.length}.`);
   return results;
 }
 
 // ============================================================================
-// FONTE 3: CANALTECH OFERTAS (Vitrine dedicada)
+// FONTE 3: CANALTECH OFERTAS
 // ============================================================================
 async function scrapeCanaltechOfertas(context) {
   const page = await context.newPage();
@@ -654,7 +633,7 @@ async function scrapeCanaltechOfertas(context) {
     await page.close();
   }
 
-  console.log(`[Canaltech Ofertas] ${results.length} produtos específicos convertidos.`);
+  console.log(`[Canaltech Ofertas] Total convertido: ${results.length}.`);
   return results;
 }
 
@@ -663,5 +642,101 @@ async function scrapeCanaltechOfertas(context) {
 // ============================================================================
 async function syncSupabase(offers) {
   const headers = getSupabaseHeaders();
+  const fifteenDaysMs = 15 * 24 * 60 * 60 * 1000;
+  const cutoffDate = new Date(Date.now() - fifteenDaysMs).toISOString();
 
-  const cutoffDate = new Date(Date.now()
+  await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?created_at=lt.${encodeURIComponent(cutoffDate)}&external_id=not.like.MANUAL_*`,
+    { method: 'DELETE', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?url=like.*lista.mercadolivre*&external_id=not.like.MANUAL_*`,
+    { method: 'DELETE', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  if (offers.length === 0) return 0;
+
+  const existingRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/offers?select=external_id&limit=1000`,
+    { method: 'GET', signal: AbortSignal.timeout(15000), headers }
+  );
+
+  const existingSet = new Set();
+  if (existingRes.ok) {
+    const rows = await existingRes.json();
+    for (const r of rows) {
+      if (r.external_id) existingSet.add(r.external_id);
+    }
+  }
+
+  const newOffers = offers.filter((o) => !existingSet.has(o.external_id));
+  if (newOffers.length === 0) return 0;
+
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/offers`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(20000),
+    headers: getSupabaseHeaders({
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    }),
+    body: JSON.stringify(newOffers)
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Erro ao gravar no Supabase: ${res.status} - ${errText}`);
+  }
+
+  return newOffers.length;
+}
+
+async function run() {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
+    throw new Error('Defina SUPABASE_URL e SUPABASE_SERVICE_KEY nos Secrets do GitHub.');
+  }
+
+  console.log('Iniciando coleta automática de produtos específicos do Mercado Livre...');
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-dev-shm-usage'
+    ]
+  });
+
+  const allCollected = [];
+
+  try {
+    const context = await browser.newContext({
+      userAgent: DESKTOP_UA,
+      locale: 'pt-BR',
+      viewport: { width: 1366, height: 768 }
+    });
+
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    });
+
+    const vitrineDeals = await scrapeMercadoLivreVitrines(context);
+    const rssDeals = await scrapeRssAchados(context);
+    const canaltechDeals = await scrapeCanaltechOfertas(context);
+
+    allCollected.push(...vitrineDeals, ...rssDeals, ...canaltechDeals);
+  } finally {
+    await browser.close();
+  }
+
+  const uniqueOffers = Array.from(new Map(allCollected.map((o) => [o.external_id, o])).values());
+  const insertedCount = await syncSupabase(uniqueOffers);
+  console.log(
+    `Sincronização concluída: ${uniqueOffers.length} produtos específicos coletados | ${insertedCount} novos salvos no Supabase.`
+  );
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
