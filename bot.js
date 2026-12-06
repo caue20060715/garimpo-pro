@@ -1,17 +1,17 @@
-// bot.js — Coletor Público Mercado Livre -> Supabase (Sem necessidade de DevCenter)
+// bot.js — Coletor Mercado Livre (Ofertas do Dia + Pesquisas) -> Supabase
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const ML_MATT_WORD = process.env.ML_MATT_WORD || '';
 const ML_MATT_TOOL = process.env.ML_MATT_TOOL || '';
 
-const SEARCH_QUERIES = [
-  { term: 'air fryer', category: 'Casa & Cozinha', minDiscount: 15 },
-  { term: 'smart tv 4k', category: 'Eletrônicos', minDiscount: 12 },
-  { term: 'fone bluetooth', category: 'Eletrônicos', minDiscount: 18 },
-  { term: 'notebook', category: 'Eletrônicos', minDiscount: 12 },
-  { term: 'controle ps5', category: 'Games', minDiscount: 12 },
-  { term: 'cafeteira expresso', category: 'Casa & Cozinha', minDiscount: 15 },
-  { term: 'tenis corrida', category: 'Moda & Esporte', minDiscount: 20 }
+const TARGET_PAGES = [
+  { url: 'https://www.mercadolivre.com.br/ofertas?page=1', category: 'Ofertas', minDiscount: 15 },
+  { url: 'https://www.mercadolivre.com.br/ofertas?page=2', category: 'Ofertas', minDiscount: 15 },
+  { url: 'https://lista.mercadolivre.com.br/air-fryer_NoIndex_True', category: 'Casa & Cozinha', minDiscount: 15 },
+  { url: 'https://lista.mercadolivre.com.br/smart-tv-4k_NoIndex_True', category: 'Eletrônicos', minDiscount: 12 },
+  { url: 'https://lista.mercadolivre.com.br/fone-bluetooth_NoIndex_True', category: 'Eletrônicos', minDiscount: 18 },
+  { url: 'https://lista.mercadolivre.com.br/notebook_NoIndex_True', category: 'Eletrônicos', minDiscount: 12 },
+  { url: 'https://lista.mercadolivre.com.br/controle-ps5_NoIndex_True', category: 'Games', minDiscount: 12 }
 ];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -50,39 +50,37 @@ function decodeHtml(str) {
     .trim();
 }
 
-function parsePriceBlock(htmlSnippet) {
-  const fracMatch = htmlSnippet.match(/andes-money-amount__fraction[^>]*>([\d.]+)</);
+function parsePriceBlock(snippet) {
+  const fracMatch = snippet.match(/andes-money-amount__fraction[^>]*>([\d.]+)</);
   if (!fracMatch) return null;
   const whole = parseFloat(fracMatch[1].replace(/\./g, ''));
-  const centsMatch = htmlSnippet.match(/andes-money-amount__cents[^>]*>(\d+)</);
+  const centsMatch = snippet.match(/andes-money-amount__cents[^>]*>(\d+)</);
   const cents = centsMatch ? parseFloat(centsMatch[1]) / 100 : 0;
   return whole + cents;
 }
 
-async function fetchMercadoLivreDeals({ term, category, minDiscount }) {
-  const slug = term.trim().toLowerCase().replace(/\s+/g, '-');
-  const pageUrl = `https://lista.mercadolivre.com.br/${encodeURIComponent(slug)}_NoIndex_True`;
-
+async function scrapePage({ url, category, minDiscount }) {
   try {
-    const res = await fetch(pageUrl, {
+    const res = await fetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-        'Cache-Control': 'no-cache'
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9'
       }
     });
 
+    const html = await res.text();
+    const titleTag = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || 'Sem título';
+
     if (!res.ok) {
-      console.error(`[ML] Erro HTTP ${res.status} ao aceder a "${term}"`);
+      console.error(`[ML] HTTP ${res.status} em ${url}`);
       return [];
     }
 
-    const html = await res.text();
-    const cards = html.split(/class="ui-search-layout__item|class="poly-card/).slice(1);
+    const cards = html.split(/class="(?:ui-search-layout__item|poly-card|promotion-item)/).slice(1);
     const deals = [];
 
-    for (const card of cards.slice(0, 20)) {
+    for (const card of cards.slice(0, 30)) {
       const linkMatch = card.match(/href="(https:\/\/(?:produto|www)\.mercadolivre\.com\.br\/[^"]+)"/);
       if (!linkMatch) continue;
 
@@ -92,17 +90,18 @@ async function fetchMercadoLivreDeals({ term, category, minDiscount }) {
 
       const titleMatch =
         card.match(/poly-component__title[^>]*>([\s\S]*?)<\/a>/) ||
+        card.match(/promotion-item__title[^>]*>([\s\S]*?)<\/p>/) ||
         card.match(/ui-search-item__title[^>]*>([\s\S]*?)<\/h2>/) ||
         card.match(/title="([^"]+)"/);
       const title = decodeHtml(titleMatch ? titleMatch[1] : '');
       if (!title) continue;
 
-      // Extrai preço anterior e preço atual
       const prevSection = card.match(/andes-money-amount--previous[\s\S]{0,400}/);
       const oldPrice = prevSection ? parsePriceBlock(prevSection[0]) : null;
 
       const currSection =
         card.match(/poly-price__current[\s\S]{0,450}/) ||
+        card.match(/promotion-item__price[\s\S]{0,450}/) ||
         card.match(/ui-search-price__second-line[\s\S]{0,450}/);
       const price = currSection ? parsePriceBlock(currSection[0]) : null;
 
@@ -111,11 +110,8 @@ async function fetchMercadoLivreDeals({ term, category, minDiscount }) {
       const discountPct = Math.round(((oldPrice - price) / oldPrice) * 100);
       if (discountPct < minDiscount) continue;
 
-      const imgMatch =
-        card.match(/data-src="(https:\/\/http2\.mlstatic\.com\/[^"]+)"/) ||
-        card.match(/src="(https:\/\/http2\.mlstatic\.com\/[^"]+)"/);
-      const image = imgMatch ? imgMatch[1].replace('-I.jpg', '-O.jpg').replace('-V.webp', '-O.webp') : null;
-
+      const imgMatch = card.match(/https:\/\/http2\.mlstatic\.com\/D_[^"'\s]+\.(?:jpg|webp)/);
+      const image = imgMatch ? imgMatch[0].replace('-I.jpg', '-O.jpg').replace('-V.webp', '-O.webp') : null;
       const hasFreeShipping = /Frete gr[aá]tis/i.test(card);
 
       deals.push({
@@ -133,9 +129,15 @@ async function fetchMercadoLivreDeals({ term, category, minDiscount }) {
       });
     }
 
+    if (deals.length === 0) {
+      console.log(`[ML] 0 ofertas em ${url} | Título devolvido: "${decodeHtml(titleTag)}"`);
+    } else {
+      console.log(`[ML] ${deals.length} ofertas recolhidas em ${url}`);
+    }
+
     return deals;
   } catch (err) {
-    console.error(`[ML] Falha na busca "${term}":`, err.message);
+    console.error(`[ML] Erro em ${url}:`, err.message);
     return [];
   }
 }
@@ -169,21 +171,19 @@ async function syncSupabase(offers) {
 
 async function run() {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-    throw new Error('Define SUPABASE_URL e SUPABASE_SERVICE_KEY nas variáveis de ambiente.');
+    throw new Error('Define SUPABASE_URL e SUPABASE_SERVICE_KEY.');
   }
 
-  console.log('A iniciar recolha de ofertas do Mercado Livre...');
+  console.log('A iniciar recolha de ofertas...');
   const collected = [];
 
-  for (const query of SEARCH_QUERIES) {
-    const mlDeals = await fetchMercadoLivreDeals(query);
-    console.log(`[ML] "${query.term}" -> ${mlDeals.length} ofertas`);
-    collected.push(...mlDeals);
+  for (const target of TARGET_PAGES) {
+    const deals = await scrapePage(target);
+    collected.push(...deals);
     await sleep(600);
   }
 
   const uniqueOffers = Array.from(new Map(collected.map((o) => [o.external_id, o])).values());
-
   await syncSupabase(uniqueOffers);
   console.log(`Sincronização concluída: ${uniqueOffers.length} ofertas processadas.`);
 }
