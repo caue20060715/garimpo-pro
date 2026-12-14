@@ -3,604 +3,566 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GarimpoPro — Ofertas e Cupons Mercado Livre</title>
+  <title>GarimpoPro — Ofertas e Cupons Verificados</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-    body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
-    .card-hover { transition: transform 0.15s ease, box-shadow 0.15s ease; }
-    .card-hover:hover { transform: translateY(-2px); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); }
+    body {
+      background-color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
   </style>
 </head>
-<body class="text-gray-800 antialiased">
+<body class="min-h-screen flex flex-col text-slate-800">
 
-  <!-- Navbar -->
-  <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2 cursor-pointer" onclick="resetFilters()">
-        <div class="bg-orange-500 p-2 rounded-lg text-white">
-          <i data-lucide="flame" class="w-6 h-6"></i>
+  <!-- HEADER PRINCIPAL -->
+  <header class="bg-[#0f172a] text-white sticky top-0 z-30 shadow-md border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo -->
+      <a href="#" onclick="resetFilters(); return false;" class="flex items-center gap-2.5 shrink-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 flex items-center justify-center shadow">
+          <svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M13.5 2c.3 2.5-.9 4.5-2.5 6.1C9.5 9.6 8 11.4 8 14c0 2.2 1.8 4 4 4s4-1.8 4-4c0-1.5-.8-2.8-1.8-3.7.7 1.4.3 2.7-.7 3.4-.9.6-2.1.2-2.5-.8-.4-.9 0-2.1.8-3 1.4-1.5 2.5-3.9 1.7-7.9zM12 22c-4.4 0-8-3.6-8-8 0-3.4 2.1-6.2 4.4-8.4.4-.4 1-.1.9.4-.2 1.1.1 2.2.7 3 .2-.8.7-1.6 1.4-2.3 1.5-1.5 2.6-3.2 2.4-5.2-.1-.5.5-.8.9-.5C17.9 3.6 20 7.6 20 14c0 4.4-3.6 8-8 8z"/>
+          </svg>
         </div>
         <div>
-          <h1 class="text-xl font-extrabold tracking-tight leading-none">GarimpoPro</h1>
-          <span class="text-[11px] text-slate-400">Radar de Ofertas Mercado Livre</span>
+          <div class="font-bold text-base leading-tight tracking-tight text-white">GarimpoPro</div>
+          <div class="text-[11px] text-slate-400 leading-tight">Radar de Ofertas • ML, Amazon &amp; Shopee</div>
         </div>
-      </div>
+      </a>
 
       <!-- Busca -->
-      <div class="flex-1 max-w-md order-3 md:order-2 w-full md:w-auto">
+      <div class="flex-1 min-w-[220px] max-w-xl order-3 md:order-2 w-full md:w-auto">
         <div class="relative">
-          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
           <input
-            type="text"
             id="searchInput"
+            type="text"
             oninput="renderOffers()"
-            placeholder="Buscar produto ou categoria..."
-            class="w-full bg-slate-800 text-sm text-white placeholder-slate-400 pl-9 pr-4 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-orange-500"
+            placeholder="Buscar produto, loja ou categoria..."
+            class="w-full bg-[#1e293b] text-sm text-white placeholder-slate-400 pl-10 pr-4 py-2 rounded-xl border border-slate-700 focus:outline-none focus:border-orange-500 transition"
           />
         </div>
       </div>
 
-      <!-- Controles Admin -->
+      <!-- Ações Direita -->
       <div class="flex items-center gap-2 order-2 md:order-3">
         <button
-          onclick="toggleAdminMode()"
-          class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium px-3 py-2 rounded-lg border border-slate-700 transition"
+          id="adminToggleBtn"
+          onclick="toggleAdminModal()"
+          class="flex items-center gap-1.5 bg-[#1e293b] hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700 transition"
         >
-          <i data-lucide="lock" class="w-3.5 h-3.5 text-orange-400"></i>
-          <span>Admin</span>
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span id="adminBtnLabel">Admin</span>
         </button>
 
         <button
           onclick="openPostModal()"
-          class="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition"
+          class="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow transition"
         >
-          <i data-lucide="plus" class="w-4 h-4"></i>
-          <span>Postar Oferta</span>
+          <span>+ Postar Oferta</span>
         </button>
       </div>
     </div>
 
-    <!-- Barra de Filtros -->
-    <div class="bg-slate-800/90 border-t border-slate-700/80">
-      <div class="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-        <div class="flex items-center gap-2 text-slate-300 text-xs">
-          <span class="w-2 h-2 rounded-full bg-yellow-400"></span>
-          <span>Ofertas verificadas do <strong>Mercado Livre</strong></span>
+    <!-- BARRA DE FILTROS -->
+    <div class="bg-[#131c31] border-t border-slate-800/80">
+      <div class="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 text-xs text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
+          <span>Ofertas verificadas • <strong class="text-white font-semibold">Mercado Livre, Amazon &amp; Shopee</strong></span>
+          <span id="offersCount" class="text-slate-400 ml-1"></span>
         </div>
 
-        <div class="flex items-center gap-2">
-          <select id="categoryFilter" onchange="renderOffers()" class="bg-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 border border-slate-600 focus:outline-none">
-            <option value="all">Todas Categorias</option>
-            <option value="Eletrônicos">Eletrônicos</option>
-            <option value="Casa & Cozinha">Casa & Cozinha</option>
-            <option value="Games">Games</option>
-            <option value="Moda & Esporte">Moda & Esporte</option>
-            <option value="Ofertas">Ofertas Gerais</option>
+        <div class="flex flex-wrap items-center gap-2">
+          <select
+            id="storeFilter"
+            onchange="renderOffers()"
+            class="bg-[#1e293b] text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-orange-500"
+          >
+            <option value="all">Todas Lojas</option>
+            <option value="ml">Mercado Livre</option>
+            <option value="amazon">Amazon</option>
+            <option value="shopee">Shopee</option>
           </select>
 
-          <select id="sortFilter" onchange="renderOffers()" class="bg-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 border border-slate-600 focus:outline-none">
-            <option value="recent">🕒 Mais Recentes</option>
-            <option value="hot">🔥 Mais Quentes</option>
-            <option value="discount">💸 Maior Desconto</option>
+          <select
+            id="categoryFilter"
+            onchange="renderOffers()"
+            class="bg-[#1e293b] text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-orange-500"
+          >
+            <option value="all">Todas Categorias</option>
+            <option value="Eletrônicos">Eletrônicos</option>
+            <option value="Casa &amp; Cozinha">Casa &amp; Cozinha</option>
+            <option value="Games">Games</option>
+            <option value="Moda &amp; Esporte">Moda &amp; Esporte</option>
+            <option value="Ofertas">Ofertas</option>
+          </select>
+
+          <select
+            id="sortFilter"
+            onchange="renderOffers()"
+            class="bg-[#1e293b] text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-orange-500"
+          >
+            <option value="recent">Mais Recentes</option>
+            <option value="hot">Mais Quentes (°)</option>
+            <option value="price_asc">Menor Preço</option>
+            <option value="discount">Maior Desconto</option>
           </select>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- Feed Principal -->
-  <main class="max-w-6xl mx-auto px-4 py-6">
-    <div id="loadingState" class="text-center py-16">
-      <div class="inline-block w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
-      <p id="loadingText" class="text-sm text-gray-500 mt-3">Sincronizando ofertas em tempo real...</p>
+  <!-- CONTEÚDO PRINCIPAL -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
+    <div id="loadingState" class="text-center py-16 text-slate-500 text-sm">
+      Carregando ofertas verificadas...
     </div>
 
-    <div id="offersGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 hidden"></div>
-
-    <div id="emptyState" class="hidden text-center py-16 bg-white rounded-2xl border border-gray-200">
-      <i data-lucide="search-x" class="w-12 h-12 text-gray-400 mx-auto mb-3"></i>
-      <h3 class="text-lg font-bold text-gray-700">Nenhuma oferta encontrada</h3>
-      <p class="text-sm text-gray-500 mt-1">Aguarde a próxima sincronização automática ou use "+ Postar Oferta".</p>
+    <div id="emptyState" class="hidden text-center py-16 bg-white rounded-2xl border border-slate-200 shadow-sm">
+      <p class="text-slate-700 font-semibold text-base">Nenhuma oferta encontrada com esses filtros.</p>
+      <p class="text-slate-500 text-xs mt-1">Tente limpar a busca ou selecionar "Todas Lojas".</p>
+      <button onclick="resetFilters()" class="mt-4 bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl hover:bg-slate-800">
+        Limpar Filtros
+      </button>
     </div>
+
+    <div id="offersGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"></div>
   </main>
 
-  <!-- MODAL 1: Detalhes do Produto (Cupom oculto revelado ao clicar) -->
-  <div id="productModal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4" onclick="closeModalOnBackdrop(event, 'productModal')">
-    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative">
-      <button onclick="closeModal('productModal')" class="absolute top-4 right-4 bg-gray-100 hover:bg-gray-200 text-gray-600 p-2 rounded-full transition">
-        <i data-lucide="x" class="w-5 h-5"></i>
-      </button>
-      <div id="productModalContent" class="p-6"></div>
+  <!-- RODAPÉ -->
+  <footer class="bg-white border-t border-slate-200 py-5 px-4 text-center text-xs text-slate-500">
+    <div class="max-w-7xl mx-auto">
+      <p class="font-medium text-slate-700">GarimpoPro — Radar Automático de Promoções</p>
+      <p class="mt-1">Como associado Amazon e afiliado Mercado Livre e Shopee, podemos receber comissões por compras qualificadas sem custo extra para você.</p>
     </div>
-  </div>
+  </footer>
 
-  <!-- MODAL 2: Postar Oferta Manual -->
-  <div id="postModal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4" onclick="closeModalOnBackdrop(event, 'postModal')">
-    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative">
-      <div class="flex items-center justify-between pb-4 border-b border-gray-100">
-        <h2 class="text-lg font-bold text-gray-900">Publicar Oferta Manual</h2>
-        <button onclick="closeModal('postModal')" class="text-gray-400 hover:text-gray-600">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
+  <!-- MODAL POSTAR OFERTA MANUAL -->
+  <div id="postModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-base font-bold text-slate-900">Postar Nova Oferta</h2>
+        <button onclick="closePostModal()" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
       </div>
 
-      <form onsubmit="submitManualOffer(event)" class="space-y-3.5 mt-4">
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Senha de Administrador *</label>
-          <input type="password" id="postAdminPass" required placeholder="Senha definida no setup.sql" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-orange-500" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Link do Produto (Mercado Livre) *</label>
-          <input type="url" id="postUrl" required placeholder="https://www.mercadolivre.com.br/..." class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-orange-500" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Título da Oferta *</label>
-          <input type="text" id="postTitle" required placeholder="Ex: Fritadeira Elétrica Air Fryer Mondial 4L" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-orange-500" />
-        </div>
-
+      <form id="postForm" onsubmit="submitManualOffer(event)" class="space-y-3 text-xs">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Preço Antigo (R$)</label>
-            <input type="number" step="0.01" id="postOldPrice" placeholder="499.00" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+            <label class="block font-semibold text-slate-700 mb-1">Loja</label>
+            <select id="mStore" required class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
+              <option value="ml">Mercado Livre</option>
+              <option value="amazon">Amazon</option>
+              <option value="shopee">Shopee</option>
+            </select>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Preço Promocional (R$) *</label>
-            <input type="number" step="0.01" id="postPrice" required placeholder="269.00" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Cupom Oculto (Opcional)</label>
-            <input type="text" id="postCoupon" placeholder="Ex: MELI10" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm uppercase" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Categoria</label>
-            <select id="postCategory" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+            <label class="block font-semibold text-slate-700 mb-1">Categoria</label>
+            <select id="mCategory" required class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
               <option value="Eletrônicos">Eletrônicos</option>
-              <option value="Casa & Cozinha">Casa & Cozinha</option>
+              <option value="Casa &amp; Cozinha">Casa &amp; Cozinha</option>
               <option value="Games">Games</option>
-              <option value="Moda & Esporte">Moda & Esporte</option>
-              <option value="Ofertas">Ofertas Gerais</option>
+              <option value="Moda &amp; Esporte">Moda &amp; Esporte</option>
+              <option value="Ofertas">Ofertas</option>
             </select>
           </div>
         </div>
 
         <div>
-          <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">URL da Imagem</label>
-          <input type="url" id="postImage" placeholder="https://..." class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <label class="block font-semibold text-slate-700 mb-1">Título do Produto</label>
+          <input id="mTitle" type="text" required placeholder="Ex: Fone Bluetooth JBL Tune 520BT" class="w-full border border-slate-300 rounded-xl px-3 py-2" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Preço Atual (R$)</label>
+            <input id="mPrice" type="number" step="0.01" required placeholder="199.90" class="w-full border border-slate-300 rounded-xl px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Preço Antigo (opcional)</label>
+            <input id="mOldPrice" type="number" step="0.01" placeholder="299.90" class="w-full border border-slate-300 rounded-xl px-3 py-2" />
+          </div>
         </div>
 
         <div>
-          <label class="block text-xs font-semibold text-gray-700 uppercase mb-1">Observações / Regras</label>
-          <textarea id="postDesc" rows="2" placeholder="Ex: Válido para pagamento no Pix." class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
+          <label class="block font-semibold text-slate-700 mb-1">Link do Produto</label>
+          <input id="mUrl" type="url" required placeholder="https://www.amazon.com.br/dp/..." class="w-full border border-slate-300 rounded-xl px-3 py-2" />
         </div>
 
-        <div class="flex justify-end gap-2 pt-3 border-t border-gray-100">
-          <button type="button" onclick="closeModal('postModal')" class="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
-          <button type="submit" class="px-5 py-2 text-sm font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-lg shadow">Publicar no Site</button>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">URL da Imagem</label>
+            <input id="mImage" type="url" required placeholder="https://..." class="w-full border border-slate-300 rounded-xl px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Cupom (opcional)</label>
+            <input id="mCoupon" type="text" placeholder="EX: GARIMPO10" class="w-full border border-slate-300 rounded-xl px-3 py-2 uppercase" />
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closePostModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-semibold">Cancelar</button>
+          <button type="submit" id="mSubmitBtn" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold">Publicar Oferta</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Toast -->
-  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-3 rounded-xl shadow-lg flex items-center gap-2 transform translate-y-20 opacity-0 transition-all duration-300 z-50">
-    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
-    <span id="toastMessage">Pronto!</span>
+  <!-- MODAL ADMIN -->
+  <div id="adminModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 text-xs">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-bold text-slate-900">Modo Administrador</h2>
+        <button onclick="closeAdminModal()" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
+      </div>
+      <p class="text-slate-500 mb-3">Ative para exibir o botão de exclusão nos cards de ofertas.</p>
+      <input id="adminPassInput" type="password" placeholder="Senha do painel" class="w-full border border-slate-300 rounded-xl px-3 py-2 mb-3" />
+      <div class="flex justify-end gap-2">
+        <button onclick="closeAdminModal()" class="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-600 font-semibold">Fechar</button>
+        <button onclick="activateAdmin()" class="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold">Entrar</button>
+      </div>
+    </div>
   </div>
 
   <script>
-    const CONFIG = {
+    var CONFIG = {
       SUPABASE_URL: 'https://ufvousbqyebhkdbyqkea.supabase.co',
       SUPABASE_ANON_KEY: 'sb_publishable__dd1Nhji6MtG665ejAWTiA_19l-DImI',
-      ML_MATT_WORD: 'cs20251101100812',
-      ML_MATT_TOOL: '66110075'
+      AMAZON_TAG: 'garimpopro09-20',
+      SHOPEE_AFFILIATE_ID: '18331460201',
+      ADMIN_PASS: 'garimpo2026'
     };
 
-    const FALLBACK_IMG = 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=500&q=80';
-    const db = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+    var CUR = 'R' + String.fromCharCode(36);
+    var allOffers = [];
+    var isAdmin = localStorage.getItem('gp_admin') === '1';
+    var votedIds = JSON.parse(localStorage.getItem('gp_votes') || '{}');
 
-    let offers = [];
-    let votedOffers = JSON.parse(localStorage.getItem('garimpo_votes')) || {};
-    let adminPassword = sessionStorage.getItem('garimpo_admin_pass') || '';
+    var STORE_BADGES = {
+      ml: { label: 'Mercado Livre', bg: '#FFE600', color: '#111827' },
+      amazon: { label: 'Amazon', bg: '#232F3E', color: '#FFFFFF' },
+      shopee: { label: 'Shopee', bg: '#EE4D2D', color: '#FFFFFF' }
+    };
 
-    function escapeHtml(str) {
-      if (!str) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
+    function sbHeaders(extra) {
+      var h = Object.assign({ apikey: CONFIG.SUPABASE_ANON_KEY }, extra || {});
+      if (CONFIG.SUPABASE_ANON_KEY.indexOf('eyJ') === 0) {
+        h.Authorization = 'Bearer ' + CONFIG.SUPABASE_ANON_KEY;
+      }
+      return h;
     }
 
     function formatBRL(val) {
-      return Number(val).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      var num = Number(val || 0);
+      return CUR + ' ' + num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    function buildAffiliateUrl(rawUrl) {
-      try {
-        const urlObj = new URL(rawUrl.trim());
-        const host = urlObj.hostname.toLowerCase();
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
 
-        if (host.includes('mercadolivre.') || host.includes('mercadolibre.')) {
-          if (urlObj.pathname.startsWith('/sec/')) return rawUrl.trim();
-          if (CONFIG.ML_MATT_WORD) urlObj.searchParams.set('matt_word', CONFIG.ML_MATT_WORD);
-          if (CONFIG.ML_MATT_TOOL) urlObj.searchParams.set('matt_tool', CONFIG.ML_MATT_TOOL);
-          return urlObj.toString();
-        }
-
-        return rawUrl.trim();
-      } catch {
-        return rawUrl;
+    function updateAdminUI() {
+      var label = document.getElementById('adminBtnLabel');
+      var btn = document.getElementById('adminToggleBtn');
+      if (isAdmin) {
+        label.textContent = 'Admin Ativo';
+        btn.classList.add('border-orange-500', 'text-orange-400');
+      } else {
+        label.textContent = 'Admin';
+        btn.classList.remove('border-orange-500', 'text-orange-400');
       }
-    }
-
-    function showToast(msg) {
-      const toast = document.getElementById('toast');
-      document.getElementById('toastMessage').textContent = msg;
-      toast.classList.remove('translate-y-20', 'opacity-0');
-      setTimeout(() => toast.classList.add('translate-y-20', 'opacity-0'), 3500);
     }
 
     async function loadOffers() {
-      const loading = document.getElementById('loadingState');
-      const grid = document.getElementById('offersGrid');
-
-      const { data, error } = await db
-        .from('offers')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(150);
-
-      loading.classList.add('hidden');
-      grid.classList.remove('hidden');
-
-      if (error) {
-        console.error('Erro Supabase:', error);
-        showToast('Erro ao carregar ofertas. Verifique a conexão com o Supabase.');
-        return;
+      var loading = document.getElementById('loadingState');
+      try {
+        var res = await fetch(
+          CONFIG.SUPABASE_URL + '/rest/v1/offers?select=*&order=created_at.desc&limit=200',
+          { headers: sbHeaders() }
+        );
+        if (!res.ok) throw new Error('Falha ao carregar ofertas');
+        allOffers = await res.json();
+      } catch (e) {
+        console.error(e);
+        allOffers = [];
+      } finally {
+        loading.classList.add('hidden');
+        updateAdminUI();
+        renderOffers();
       }
-
-      offers = data || [];
-      renderOffers();
     }
 
     function renderOffers() {
-      const grid = document.getElementById('offersGrid');
-      const emptyState = document.getElementById('emptyState');
-      const query = document.getElementById('searchInput').value.toLowerCase().trim();
-      const category = document.getElementById('categoryFilter').value;
-      const sort = document.getElementById('sortFilter').value;
+      var grid = document.getElementById('offersGrid');
+      var empty = document.getElementById('emptyState');
+      var countEl = document.getElementById('offersCount');
 
-      let filtered = offers.filter(item => {
-        const matchesCat = category === 'all' || item.category === category;
-        const matchesQuery =
-          !query ||
-          (item.title || '').toLowerCase().includes(query) ||
-          (item.category || '').toLowerCase().includes(query);
-        return matchesCat && matchesQuery;
+      var query = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+      var selectedStore = document.getElementById('storeFilter').value;
+      var selectedCat = document.getElementById('categoryFilter').value;
+      var sortBy = document.getElementById('sortFilter').value;
+
+      var filtered = allOffers.filter(function (o) {
+        var st = (o.store || 'ml').toLowerCase();
+        var cat = o.category || 'Ofertas';
+        var title = (o.title || '').toLowerCase();
+        var desc = (o.description || '').toLowerCase();
+
+        var matchStore = selectedStore === 'all' || st === selectedStore;
+        var matchCat = selectedCat === 'all' || cat === selectedCat;
+        var matchQuery = !query || title.indexOf(query) !== -1 || desc.indexOf(query) !== -1 || cat.toLowerCase().indexOf(query) !== -1;
+
+        return matchStore && matchCat && matchQuery;
       });
 
-      if (sort === 'hot') filtered.sort((a, b) => (b.temp || 0) - (a.temp || 0));
-      if (sort === 'recent') filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-      if (sort === 'discount') {
-        filtered.sort((a, b) => {
-          const discA = a.old_price > a.price ? (a.old_price - a.price) / a.old_price : 0;
-          const discB = b.old_price > b.price ? (b.old_price - b.price) / b.old_price : 0;
-          return discB - discA;
-        });
-      }
+      filtered.sort(function (a, b) {
+        if (sortBy === 'hot') return (b.temp || 0) - (a.temp || 0);
+        if (sortBy === 'price_asc') return (a.price || 0) - (b.price || 0);
+        if (sortBy === 'discount') {
+          var dA = a.old_price > a.price ? (a.old_price - a.price) / a.old_price : 0;
+          var dB = b.old_price > b.price ? (b.old_price - b.price) / b.old_price : 0;
+          return dB - dA;
+        }
+        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      });
 
-      if (filtered.length === 0) {
+      countEl.textContent = '(' + filtered.length + ' ofertas)';
+
+      if (!filtered.length) {
         grid.innerHTML = '';
-        emptyState.classList.remove('hidden');
+        empty.classList.remove('hidden');
         return;
       }
 
-      emptyState.classList.add('hidden');
+      empty.classList.add('hidden');
+      grid.innerHTML = filtered.map(function (offer) {
+        var badge = STORE_BADGES[offer.store] || STORE_BADGES.ml;
+        var hasOld = Number(offer.old_price) > Number(offer.price);
+        var disc = hasOld ? Math.round(((offer.old_price - offer.price) / offer.old_price) * 100) : 0;
+        var temp = Number(offer.temp || 60);
+        var safeTitle = escapeHtml(offer.title);
+        var safeCat = escapeHtml(offer.category || 'Ofertas');
+        var safeUrl = escapeHtml(offer.url || '#');
+        var safeImg = escapeHtml(offer.image || '');
+        var safeCoupon = offer.coupon ? escapeHtml(offer.coupon) : '';
 
-      grid.innerHTML = filtered.map(offer => {
-        const discountPct = offer.old_price && offer.old_price > offer.price
-          ? Math.round(((offer.old_price - offer.price) / offer.old_price) * 100)
-          : 0;
+        var oldPriceHtml = hasOld
+          ? '<div class="flex items-center gap-1.5 mt-1">' +
+              '<span class="text-xs text-slate-400 line-through">' + formatBRL(offer.old_price) + '</span>' +
+              '<span class="text-[10px] font-bold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded">-' + disc + '%</span>' +
+            '</div>'
+          : '<div class="h-4 mt-1"></div>';
 
-        const tempVal = offer.temp || 0;
-        const userVote = votedOffers[offer.id] || 0;
-        const tempColor = tempVal >= 100 ? 'text-red-600' : tempVal >= 30 ? 'text-orange-500' : 'text-blue-600';
-
-        const hiddenCouponBadge = offer.coupon
-          ? `<div class="mt-2.5 flex items-center justify-between bg-emerald-50 border border-dashed border-emerald-300 rounded-lg px-2.5 py-1.5 text-xs text-emerald-800">
-               <span class="flex items-center gap-1.5 font-semibold">
-                 <i data-lucide="ticket" class="w-3.5 h-3.5 text-emerald-600"></i>
-                 Cupom oculto disponível
-               </span>
-               <span class="text-[11px] underline font-medium">Clique p/ revelar</span>
-             </div>`
+        var couponHtml = safeCoupon
+          ? '<button onclick="copyCoupon(\'' + safeCoupon + '\', this)" class="mt-2 w-full border border-dashed border-orange-400 bg-orange-50 hover:bg-orange-100 text-orange-700 text-[11px] font-bold py-1.5 px-2 rounded-lg transition flex items-center justify-center gap-1.5">' +
+              '<span>Cupom: ' + safeCoupon + '</span>' +
+            '</button>'
           : '';
 
-        return `
-          <article onclick="openProductModal(${offer.id})" class="bg-white rounded-2xl border border-gray-200/90 overflow-hidden flex flex-col justify-between cursor-pointer card-hover">
-            <div>
-              <div class="px-4 pt-3 pb-2 flex items-center justify-between">
-                <div class="inline-flex items-center bg-gray-100 rounded-full p-0.5 border border-gray-200" onclick="event.stopPropagation()">
-                  <button onclick="voteOffer(${offer.id}, -1)" class="w-6 h-6 rounded-full flex items-center justify-center hover:bg-blue-100 text-blue-600 font-bold ${userVote === -1 ? 'bg-blue-100' : ''}">-</button>
-                  <span class="px-2 text-xs font-extrabold ${tempColor}">${tempVal}°</span>
-                  <button onclick="voteOffer(${offer.id}, 1)" class="w-6 h-6 rounded-full flex items-center justify-center hover:bg-red-100 text-red-600 font-bold ${userVote === 1 ? 'bg-red-100' : ''}">+</button>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-yellow-300 text-slate-900">Mercado Livre</span>
-                  ${adminPassword ? `<button onclick="event.stopPropagation(); deleteOffer(${offer.id})" class="text-gray-400 hover:text-red-600 p-1" title="Excluir oferta"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
-                </div>
-              </div>
+        var adminDeleteHtml = isAdmin
+          ? '<button onclick="deleteOffer(\'' + offer.id + '\')" class="mt-2 w-full bg-red-50 hover:bg-red-100 text-red-600 text-[11px] font-semibold py-1.5 rounded-lg border border-red-200 transition">Excluir Oferta</button>'
+          : '';
 
-              <div class="relative h-44 bg-white px-4 flex items-center justify-center">
-                <img
-                  src="${escapeHtml(offer.image || FALLBACK_IMG)}"
-                  onerror="this.onerror=null;this.src='${FALLBACK_IMG}'"
-                  alt="${escapeHtml(offer.title)}"
-                  class="max-h-40 object-contain"
-                  loading="lazy"
-                />
-                ${discountPct > 0 ? `<span class="absolute bottom-2 left-4 bg-emerald-600 text-white text-[11px] font-extrabold px-2 py-0.5 rounded-md">-${discountPct}%</span>` : ''}
-              </div>
+        return (
+          '<article class="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition flex flex-col justify-between p-4">' +
+            '<div>' +
+              '<div class="flex items-center justify-between gap-2 mb-3">' +
+                '<div class="inline-flex items-center bg-slate-100 rounded-full px-2 py-0.5 text-xs font-bold text-slate-700 border border-slate-200">' +
+                  '<button onclick="voteTemp(\'' + offer.id + '\', -1)" class="px-1.5 text-blue-600 hover:opacity-75">-</button>' +
+                  '<span class="px-1 text-orange-600">' + temp + '°</span>' +
+                  '<button onclick="voteTemp(\'' + offer.id + '\', 1)" class="px-1.5 text-red-600 hover:opacity-75">+</button>' +
+                '</div>' +
+                '<span style="background:' + badge.bg + ';color:' + badge.color + ';" class="text-[11px] font-bold px-2.5 py-0.5 rounded-md shadow-2xs">' +
+                  badge.label +
+                '</span>' +
+              '</div>' +
 
-              <div class="p-4 pt-2">
-                <span class="text-[11px] text-gray-400 font-medium">${escapeHtml(offer.category || 'Ofertas')}</span>
-                <h2 class="font-bold text-gray-900 text-sm leading-snug line-clamp-2 mt-0.5">${escapeHtml(offer.title)}</h2>
+              '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" class="block h-44 flex items-center justify-center bg-white rounded-xl overflow-hidden mb-3 p-2">' +
+                '<img src="' + safeImg + '" alt="' + safeTitle + '" loading="lazy" onerror="this.onerror=null;this.src=\'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=500&q=80\';" class="max-h-full max-w-full object-contain hover:scale-105 transition duration-200" />' +
+              '</a>' +
 
-                <div class="mt-3">
-                  ${offer.old_price && offer.old_price > offer.price ? `<span class="text-xs text-gray-400 line-through block">${formatBRL(offer.old_price)}</span>` : ''}
-                  <span class="text-xl font-extrabold text-orange-600">${formatBRL(offer.price)}</span>
-                </div>
+              '<div class="text-[11px] font-medium text-slate-400 mb-1">' + safeCat + '</div>' +
+              '<h3 class="text-sm font-bold text-slate-900 leading-snug line-clamp-2 min-h-[2.5rem]" title="' + safeTitle + '">' +
+                safeTitle +
+              '</h3>' +
+            '</div>' +
 
-                ${hiddenCouponBadge}
-              </div>
-            </div>
-
-            <div class="px-4 pb-4 pt-1">
-              <div class="w-full bg-slate-900 hover:bg-orange-500 text-white text-xs font-bold py-2.5 rounded-xl text-center transition flex items-center justify-center gap-1.5">
-                <span>${offer.coupon ? 'Ver Cupom e Oferta' : 'Pegar Promoção'}</span>
-                <i data-lucide="chevron-right" class="w-4 h-4"></i>
-              </div>
-            </div>
-          </article>
-        `;
+            '<div class="mt-2 pt-2 border-t border-slate-100">' +
+              oldPriceHtml +
+              '<div class="text-xl font-extrabold text-orange-600 tracking-tight">' + formatBRL(offer.price) + '</div>' +
+              couponHtml +
+              '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" class="mt-3 w-full bg-[#0f172a] hover:bg-slate-800 text-white text-xs font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-1.5 transition">' +
+                '<span>Pegar Promoção</span>' +
+                '<span>&rsaquo;</span>' +
+              '</a>' +
+              adminDeleteHtml +
+            '</div>' +
+          '</article>'
+        );
       }).join('');
-
-      lucide.createIcons();
-    }
-
-    function openProductModal(id) {
-      const offer = offers.find(o => o.id === id);
-      if (!offer) return;
-
-      const affiliateLink = buildAffiliateUrl(offer.url);
-      const discountPct = offer.old_price && offer.old_price > offer.price
-        ? Math.round(((offer.old_price - offer.price) / offer.old_price) * 100)
-        : 0;
-
-      const safeCoupon = escapeHtml(offer.coupon || '');
-
-      const couponSection = offer.coupon
-        ? `
-          <div class="bg-emerald-50 border-2 border-dashed border-emerald-400 rounded-xl p-4 my-4">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <span class="text-xs font-bold uppercase text-emerald-700 flex items-center gap-1">
-                  <i data-lucide="unlock" class="w-3.5 h-3.5"></i> Cupom de Desconto Liberado!
-                </span>
-                <div class="mt-1 flex items-center gap-2">
-                  <code class="text-lg sm:text-xl font-black tracking-wider text-emerald-950 bg-white px-3 py-1 rounded-lg border border-emerald-200 select-all">${safeCoupon}</code>
-                  <button data-coupon="${safeCoupon}" onclick="copyCoupon(this.dataset.coupon)" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg transition flex items-center gap-1">
-                    <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copiar
-                  </button>
-                </div>
-              </div>
-              <p class="text-[11px] text-emerald-800 max-w-xs">
-                Aplique este código na tela de pagamento do <strong>Mercado Livre</strong> antes de concluir o pedido.
-              </p>
-            </div>
-          </div>
-        `
-        : '';
-
-      document.getElementById('productModalContent').innerHTML = `
-        <div class="flex items-center gap-2 mb-3">
-          <span class="text-xs font-bold px-2.5 py-1 rounded-md bg-yellow-300 text-slate-900">
-            Mercado Livre
-          </span>
-          <span class="text-xs text-gray-500">${escapeHtml(offer.category || 'Ofertas')}</span>
-          <span class="text-xs font-bold text-orange-600 ml-auto mr-8">🔥 ${offer.temp || 0}°</span>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-5 gap-5 items-center">
-          <div class="sm:col-span-2 bg-gray-50 rounded-xl p-4 flex items-center justify-center border border-gray-100">
-            <img
-              src="${escapeHtml(offer.image || FALLBACK_IMG)}"
-              onerror="this.onerror=null;this.src='${FALLBACK_IMG}'"
-              alt="${escapeHtml(offer.title)}"
-              class="max-h-48 object-contain"
-            />
-          </div>
-
-          <div class="sm:col-span-3">
-            <h2 class="text-lg sm:text-xl font-extrabold text-gray-900 leading-snug">${escapeHtml(offer.title)}</h2>
-            <p class="text-sm text-gray-600 mt-2">${escapeHtml(offer.description || 'Oferta verificada.')}</p>
-
-            <div class="mt-4 flex items-baseline gap-2.5">
-              ${offer.old_price && offer.old_price > offer.price ? `<span class="text-sm text-gray-400 line-through">${formatBRL(offer.old_price)}</span>` : ''}
-              <span class="text-3xl font-black text-orange-600">${formatBRL(offer.price)}</span>
-              ${discountPct > 0 ? `<span class="bg-emerald-100 text-emerald-800 text-xs font-extrabold px-2 py-0.5 rounded">-${discountPct}% OFF</span>` : ''}
-            </div>
-          </div>
-        </div>
-
-        ${couponSection}
-
-        <div class="mt-5 flex flex-col sm:flex-row gap-2.5">
-          <a
-            href="${escapeHtml(affiliateLink)}"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-coupon="${safeCoupon}"
-            onclick="if(this.dataset.coupon) copyCoupon(this.dataset.coupon)"
-            class="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-md transition flex items-center justify-center gap-2"
-          >
-            <span>${offer.coupon ? 'Copiar Cupom e Ir para Mercado Livre' : 'Ir para Mercado Livre'}</span>
-            <i data-lucide="external-link" class="w-4 h-4"></i>
-          </a>
-
-          <button
-            onclick="copyWhatsappShare(${offer.id})"
-            class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs sm:text-sm py-3.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5"
-          >
-            <i data-lucide="share-2" class="w-4 h-4"></i>
-            <span>Copiar p/ Grupo</span>
-          </button>
-        </div>
-      `;
-
-      openModal('productModal');
-      lucide.createIcons();
-    }
-
-    function copyCoupon(code) {
-      if (!code) return;
-      navigator.clipboard.writeText(code);
-      showToast(`Cupom "${code}" copiado!`);
-    }
-
-    function copyWhatsappShare(id) {
-      const offer = offers.find(o => o.id === id);
-      if (!offer) return;
-      const link = buildAffiliateUrl(offer.url);
-      let msg = `🔥 *OFERTA MERCADO LIVRE*\n\n`;
-      msg += `📦 ${offer.title}\n`;
-      if (offer.old_price && offer.old_price > offer.price) msg += `❌ De: ~${formatBRL(offer.old_price)}~\n`;
-      msg += `✅ *Por: ${formatBRL(offer.price)}*\n`;
-      if (offer.coupon) msg += `🎟️ Cupom: *${offer.coupon}*\n`;
-      msg += `\n🛒 Compre aqui: ${link}`;
-
-      navigator.clipboard.writeText(msg);
-      showToast('Texto para grupo copiado!');
-    }
-
-    async function voteOffer(id, direction) {
-      const offer = offers.find(o => o.id === id);
-      if (!offer) return;
-
-      const prev = votedOffers[id] || 0;
-      const delta = prev === direction ? -direction : direction - prev;
-
-      if (prev === direction) delete votedOffers[id];
-      else votedOffers[id] = direction;
-
-      offer.temp = (offer.temp || 0) + delta;
-      localStorage.setItem('garimpo_votes', JSON.stringify(votedOffers));
-      renderOffers();
-
-      await db.rpc('vote_offer', { p_offer_id: id, p_delta: delta });
     }
 
     function resetFilters() {
       document.getElementById('searchInput').value = '';
+      document.getElementById('storeFilter').value = 'all';
       document.getElementById('categoryFilter').value = 'all';
       document.getElementById('sortFilter').value = 'recent';
       renderOffers();
     }
 
-    function toggleAdminMode() {
-      if (adminPassword) {
-        adminPassword = '';
-        sessionStorage.removeItem('garimpo_admin_pass');
-        showToast('Modo Admin desativado.');
-        renderOffers();
-        return;
-      }
-      const pass = prompt('Digite a senha de Administrador:');
-      if (pass) {
-        adminPassword = pass;
-        sessionStorage.setItem('garimpo_admin_pass', pass);
-        showToast('Modo Admin ativado.');
-        renderOffers();
+    function copyCoupon(code, btn) {
+      navigator.clipboard.writeText(code);
+      var original = btn.innerHTML;
+      btn.innerHTML = '<span>Copiado: ' + code + '!</span>';
+      setTimeout(function () { btn.innerHTML = original; }, 1800);
+    }
+
+    async function voteTemp(id, delta) {
+      if (votedIds[id]) return;
+      var offer = allOffers.find(function (o) { return String(o.id) === String(id); });
+      if (!offer) return;
+      votedIds[id] = true;
+      localStorage.setItem('gp_votes', JSON.stringify(votedIds));
+      offer.temp = Math.max(0, Number(offer.temp || 60) + delta);
+      renderOffers();
+      try {
+        await fetch(CONFIG.SUPABASE_URL + '/rest/v1/offers?id=eq.' + encodeURIComponent(id), {
+          method: 'PATCH',
+          headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+          body: JSON.stringify({ temp: offer.temp })
+        });
+      } catch (e) {}
+    }
+
+    function buildManualAffiliateUrl(store, rawUrl) {
+      try {
+        var u = new URL(rawUrl.trim());
+        if (store === 'amazon' && u.hostname.indexOf('amazon.com.br') !== -1) {
+          u.searchParams.set('tag', CONFIG.AMAZON_TAG);
+          return u.toString();
+        }
+        if (store === 'shopee' && u.hostname.indexOf('shopee.com.br') !== -1 && u.hostname.indexOf('s.shopee') === -1) {
+          return (
+            'https://s.shopee.com.br/an_redir?origin_link=' +
+            encodeURIComponent(u.origin + u.pathname) +
+            '&affiliate_id=' +
+            encodeURIComponent(CONFIG.SHOPEE_AFFILIATE_ID) +
+            '&sub_id=garimpopro'
+          );
+        }
+        return u.toString();
+      } catch (e) {
+        return rawUrl.trim();
       }
     }
 
-    function openPostModal() {
-      if (adminPassword) document.getElementById('postAdminPass').value = adminPassword;
-      openModal('postModal');
+    function openPostModal() { document.getElementById('postModal').classList.remove('hidden'); }
+    function closePostModal() { document.getElementById('postModal').classList.add('hidden'); }
+
+    async function submitManualOffer(ev) {
+      ev.preventDefault();
+      var btn = document.getElementById('mSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = 'Salvando...';
+
+      var store = document.getElementById('mStore').value;
+      var category = document.getElementById('mCategory').value;
+      var title = document.getElementById('mTitle').value.trim();
+      var price = parseFloat(document.getElementById('mPrice').value);
+      var oldPrice = parseFloat(document.getElementById('mOldPrice').value || '0') || 0;
+      var rawUrl = document.getElementById('mUrl').value.trim();
+      var image = document.getElementById('mImage').value.trim();
+      var coupon = (document.getElementById('mCoupon').value || '').trim().toUpperCase() || null;
+
+      var payload = {
+        external_id: 'MANUAL_' + Date.now(),
+        title: title,
+        store: store,
+        category: category,
+        old_price: oldPrice,
+        price: price,
+        coupon: coupon,
+        temp: 80,
+        image: image,
+        url: buildManualAffiliateUrl(store, rawUrl),
+        description: 'Oferta verificada manualmente.'
+      };
+
+      try {
+        var res = await fetch(CONFIG.SUPABASE_URL + '/rest/v1/offers', {
+          method: 'POST',
+          headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+          body: JSON.stringify([payload])
+        });
+        if (!res.ok) throw new Error('Erro ao salvar no Supabase');
+        document.getElementById('postForm').reset();
+        closePostModal();
+        await loadOffers();
+      } catch (e) {
+        alert('Não foi possível salvar a oferta. Verifique as políticas do Supabase.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Publicar Oferta';
+      }
     }
 
-    async function submitManualOffer(e) {
-      e.preventDefault();
-      const pass = document.getElementById('postAdminPass').value.trim();
-      const rawUrl = document.getElementById('postUrl').value.trim();
-
-      const { error } = await db.rpc('admin_add_offer', {
-        p_password: pass,
-        p_title: document.getElementById('postTitle').value.trim(),
-        p_store: 'ml',
-        p_category: document.getElementById('postCategory').value,
-        p_old_price: parseFloat(document.getElementById('postOldPrice').value) || 0,
-        p_price: parseFloat(document.getElementById('postPrice').value),
-        p_coupon: document.getElementById('postCoupon').value.trim(),
-        p_image: document.getElementById('postImage').value.trim() || FALLBACK_IMG,
-        p_url: buildAffiliateUrl(rawUrl),
-        p_description: document.getElementById('postDesc').value.trim()
-      });
-
-      if (error) {
-        alert('Erro ao publicar: ' + error.message);
+    function toggleAdminModal() {
+      if (isAdmin) {
+        isAdmin = false;
+        localStorage.removeItem('gp_admin');
+        updateAdminUI();
+        renderOffers();
         return;
       }
+      document.getElementById('adminModal').classList.remove('hidden');
+    }
 
-      adminPassword = pass;
-      sessionStorage.setItem('garimpo_admin_pass', pass);
-      closeModal('postModal');
-      showToast('Oferta publicada!');
-      loadOffers();
+    function closeAdminModal() { document.getElementById('adminModal').classList.add('hidden'); }
+
+    function activateAdmin() {
+      var pass = document.getElementById('adminPassInput').value;
+      if (pass === CONFIG.ADMIN_PASS) {
+        isAdmin = true;
+        localStorage.setItem('gp_admin', '1');
+        document.getElementById('adminPassInput').value = '';
+        closeAdminModal();
+        updateAdminUI();
+        renderOffers();
+      } else {
+        alert('Senha incorreta.');
+      }
     }
 
     async function deleteOffer(id) {
-      if (!confirm('Remover esta oferta do site?')) return;
-      const { error } = await db.rpc('admin_delete_offer', {
-        p_password: adminPassword,
-        p_offer_id: id
-      });
-
-      if (error) {
-        alert('Senha incorreta ou erro: ' + error.message);
-        return;
+      if (!confirm('Deseja realmente excluir esta oferta?')) return;
+      try {
+        await fetch(CONFIG.SUPABASE_URL + '/rest/v1/offers?id=eq.' + encodeURIComponent(id), {
+          method: 'DELETE',
+          headers: sbHeaders()
+        });
+        allOffers = allOffers.filter(function (o) { return String(o.id) !== String(id); });
+        renderOffers();
+      } catch (e) {
+        alert('Erro ao excluir oferta.');
       }
-
-      showToast('Oferta removida.');
-      loadOffers();
     }
 
-    function openModal(id) {
-      const el = document.getElementById(id);
-      el.classList.remove('hidden');
-      el.classList.add('flex');
-    }
-
-    function closeModal(id) {
-      const el = document.getElementById(id);
-      el.classList.add('hidden');
-      el.classList.remove('flex');
-    }
-
-    function closeModalOnBackdrop(e, id) {
-      if (e.target.id === id) closeModal(id);
-    }
-
-    lucide.createIcons();
     loadOffers();
   </script>
 </body>
